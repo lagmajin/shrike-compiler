@@ -86,8 +86,11 @@ primary    := INT | FLOAT | BOOL | CHAR | IDENT | IDENT "{" [IDENT ":" expr (","
 
 - C の `int` / `float` / `char` / `void` と、その単一レベルポインタ（`int*` → `*int`、
   `const` 修飾子は無視）に対応（プロトタイプ段階）。ポインタ戻り値も対応。
-- 参照 / 複数レベルポインタ / 構造体 / `double` などは未対応で、ミスコンパイルせず
-  診断エラーで失敗する（構造体定義の取り込みは未実装）。
+- `struct Name { ... }` と `typedef struct [Name] { ... } Alias;` を取り込み、
+  `struct Name*` / `Name*` 引数を `*Name` に変換する。基本型やポインタの
+  `typedef`（例: `typedef int FmInt;`, `typedef struct Vec* VecPtr;`）も解決する。
+- 参照 / 複数レベルポインタ / `union` / `enum` / 関数ポインタ / `double` などは
+  未対応で、ミスコンパイルせず診断エラーで失敗する。
 - ヘッダー解析結果は「コンパイラバージョン + ヘッダー内容」の SHA-256 を
   キーに `.shrike-cache/` へキャッシュされ、変更がなければ再解析を省略する。
 - コンパイル結果（IR）も「コンパイラバージョン + ソース + 取り込んだ

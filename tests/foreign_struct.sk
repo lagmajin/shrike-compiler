@@ -1,0 +1,11 @@
+import "cpp_dep/fastmath.h";
+
+fn main() -> int {
+  let v = FmVec { x: 10, y: 20 };
+  print(fm_vec_sum(&v));
+  let p = FmPoint { a: 3, b: 4 };
+  print(fm_point_sum(&p));
+  print(fm_vec_x(&v));
+  print(fm_add2(4, 5));
+  return 0;
+}
