@@ -6,7 +6,7 @@ const codegen = @import("codegen.zig");
 const cppimport = @import("cppimport.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.2.0";
+const COMPILER_VERSION = "shrike-0.3.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {

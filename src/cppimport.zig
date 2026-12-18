@@ -72,7 +72,9 @@ fn splitTokens(alloc: std.mem.Allocator, seg: []const u8) !std.ArrayList([]const
     if (isIdentStart(c)) {
       const start = i;
       while (i < seg.len and isIdentChar(seg[i])) i += 1;
-      try toks.append(seg[start..i]);
+      const word = seg[start..i];
+      if (std.mem.eql(u8, word, "const") or std.mem.eql(u8, word, "volatile") or std.mem.eql(u8, word, "restrict")) continue;
+      try toks.append(word);
       continue;
     }
     try toks.append(seg[i .. i + 1]);
@@ -95,6 +97,15 @@ fn isSkippableDecl(items: []const []const u8) bool {
   return false;
 }
 
+fn shrikeType(alloc: std.mem.Allocator, base: []const u8, stars: usize) ![]const u8 {
+  if (stars == 0) return base;
+  var out = std.ArrayList(u8).init(alloc);
+  var k: usize = 0;
+  while (k < stars) : (k += 1) try out.append('*');
+  try out.appendSlice(base);
+  return out.toOwnedSlice();
+}
+
 fn parseDecl(
   alloc: std.mem.Allocator,
   seg: []const u8,
@@ -113,23 +124,30 @@ fn parseDecl(
   if (items.len < 4) return;
   if (isSkippableDecl(items)) return;
 
-  const retName = items[0];
-  const ret = mapType(retName) orelse {
-    try errors.append(try std.fmt.allocPrint(alloc, "unsupported C return type '{s}'", .{retName}));
+  var idx: usize = 0;
+  const retBase = mapType(items[idx]) orelse {
+    try errors.append(try std.fmt.allocPrint(alloc, "unsupported C return type '{s}'", .{items[idx]}));
     return;
   };
-  if (!isIdentStart(items[1][0])) return;
-  const fname = items[1];
-  if (!std.mem.eql(u8, items[2], "(")) return;
+  idx += 1;
+  var retStars: usize = 0;
+  while (idx < items.len and std.mem.eql(u8, items[idx], "*")) : (idx += 1) retStars += 1;
+  if (retStars > 1) {
+    try errors.append("multi-level pointer return types are not supported");
+    return;
+  }
+  if (idx >= items.len or !isIdentStart(items[idx][0])) return;
+  const fname = items[idx];
+  idx += 1;
+  if (idx >= items.len or !std.mem.eql(u8, items[idx], "(")) return;
+  idx += 1;
 
-  var param_parts = std.ArrayList([]const u8).init(alloc);
-  var cur = std.ArrayList(u8).init(alloc);
-  var idx: usize = 3;
-  var closed = false;
-  while (idx < items.len) : (idx += 1) {
+  const P = struct { base: []const u8, stars: usize, name: []const u8 };
+  var params = std.ArrayList(P).init(alloc);
+
+  while (idx < items.len) {
     const it = items[idx];
     if (std.mem.eql(u8, it, ")")) {
-      closed = true;
       idx += 1;
       break;
     }
@@ -138,52 +156,54 @@ fn parseDecl(
       return;
     }
     if (std.mem.eql(u8, it, ",")) {
-      try param_parts.append(try cur.toOwnedSlice());
-      cur = std.ArrayList(u8).init(alloc);
+      idx += 1;
       continue;
     }
-    if (cur.items.len > 0) try cur.append(' ');
-    try cur.appendSlice(it);
-  }
-  if (!closed) return;
-  if (cur.items.len > 0) try param_parts.append(try cur.toOwnedSlice());
-  if (idx < items.len) return;
-
-  // Build binding line.
-  var line = std.ArrayList(u8).init(alloc);
-  try line.writer().print("extern fn {s}(", .{fname});
-
-  var pcount: usize = 0;
-  for (param_parts.items) |part| {
-    const pt = std.mem.trim(u8, part, " \t\r\n");
-    if (pt.len == 0) continue;
-    if (std.mem.eql(u8, pt, "void")) continue;
-    const ptoks = try splitTokens(alloc, pt);
-    const pitems = ptoks.items;
-    if (pitems.len == 0) continue;
-    if (std.mem.eql(u8, pitems[0], "*") or std.mem.eql(u8, pitems[0], "&")) {
-      try errors.append("pointer/reference parameters are not supported in prototype");
+    if (std.mem.eql(u8, it, "&")) {
+      try errors.append("reference parameters are not supported in prototype");
       return;
     }
-    const pty = mapType(pitems[0]) orelse {
-      try errors.append(try std.fmt.allocPrint(alloc, "unsupported C parameter type '{s}'", .{pitems[0]}));
+    if (std.mem.eql(u8, it, "*")) {
+      try errors.append("unexpected '*' in parameter");
+      return;
+    }
+    const pbase = mapType(it) orelse {
+      try errors.append(try std.fmt.allocPrint(alloc, "unsupported C parameter type '{s}'", .{it}));
       return;
     };
-    var pname_buf: [16]u8 = undefined;
-    const pname: []const u8 = if (pitems.len >= 2 and isIdentStart(pitems[1][0]) and !std.mem.eql(u8, pitems[1], "*") and !std.mem.eql(u8, pitems[1], "&"))
-      pitems[1]
-    else
-      try std.fmt.bufPrint(&pname_buf, "a{d}", .{pcount});
-    if (pcount > 0) try line.appendSlice(", ");
-    try line.writer().print("{s}: {s}", .{ pname, pty });
-    pcount += 1;
+    idx += 1;
+    var pstars: usize = 0;
+    while (idx < items.len and std.mem.eql(u8, items[idx], "*")) : (idx += 1) pstars += 1;
+    if (idx < items.len and std.mem.eql(u8, items[idx], "&")) {
+      try errors.append("reference parameters are not supported in prototype");
+      return;
+    }
+    if (pstars > 1) {
+      try errors.append("multi-level pointer parameters are not supported");
+      return;
+    }
+    var pname: []const u8 = "";
+    if (idx < items.len and isIdentStart(items[idx][0])) {
+      pname = items[idx];
+      idx += 1;
+    }
+    if (std.mem.eql(u8, pbase, "void") and pstars == 0 and pname.len == 0) continue;
+    try params.append(.{ .base = pbase, .stars = pstars, .name = pname });
   }
+  if (idx < items.len) return;
 
-  if (std.mem.eql(u8, ret, "void")) {
-    try line.appendSlice(") -> void;\n");
-  } else {
-    try line.writer().print(") -> {s};\n", .{ret});
+  var line = std.ArrayList(u8).init(alloc);
+  const lw = line.writer();
+  try lw.print("extern fn {s}(", .{fname});
+  for (params.items, 0..) |p, pi| {
+    if (pi > 0) try line.appendSlice(", ");
+    const pty = try shrikeType(alloc, p.base, p.stars);
+    var name_buf: [16]u8 = undefined;
+    const pname = if (p.name.len > 0) p.name else try std.fmt.bufPrint(&name_buf, "a{d}", .{pi});
+    try lw.print("{s}: {s}", .{ pname, pty });
   }
+  const retStr = try shrikeType(alloc, retBase, retStars);
+  try lw.print(") -> {s};\n", .{retStr});
   try bindings.appendSlice(line.items);
 }
 
@@ -192,7 +212,7 @@ pub fn importHeader(
   header_text: []const u8,
   cache_dir: []const u8,
 ) !ImportResult {
-  const version = "shrike-cppimport-v1";
+  const version = "shrike-cppimport-v2";
   var hasher = std.crypto.hash.sha2.Sha256.init(.{});
   hasher.update(version);
   hasher.update(header_text);

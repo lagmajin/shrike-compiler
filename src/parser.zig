@@ -91,7 +91,9 @@ pub const Parser = struct {
         try self.imports.append(path);
         continue;
       }
+      const before = self.pos;
       try self.parseFn(&funcs);
+      if (self.pos == before) _ = self.advance();
     }
     return funcs;
   }
@@ -171,13 +173,23 @@ pub const Parser = struct {
   }
 
   fn parseType(self: *Parser) ?ast.Ty {
+    var stars: usize = 0;
+    while (self.eatKind(.star)) stars += 1;
     if (self.peek().kind != .ident or !isTypeName(self.peek().text)) return null;
     const t = self.advance().text;
-    if (std.mem.eql(u8, t, "int")) return .Int;
-    if (std.mem.eql(u8, t, "float")) return .Float;
-    if (std.mem.eql(u8, t, "bool")) return .Bool;
-    if (std.mem.eql(u8, t, "char")) return .Char;
-    if (std.mem.eql(u8, t, "void")) return .Void;
+    const base: ast.Ty = if (std.mem.eql(u8, t, "int"))
+      .Int
+    else if (std.mem.eql(u8, t, "float"))
+      .Float
+    else if (std.mem.eql(u8, t, "bool"))
+      .Bool
+    else if (std.mem.eql(u8, t, "char"))
+      .Char
+    else
+      .Void;
+    if (stars == 0) return base;
+    if (stars == 1) return ast.ptrTo(base);
+    self.err("multi-level pointers are not supported");
     return null;
   }
 
@@ -219,6 +231,27 @@ pub const Parser = struct {
       const s = try self.mkStmt(.{ .kind = .assign, .name = name, .value = value });
       try stmts.append(s);
       return;
+    }
+    // assignment through pointer dereference: *lv = expr;
+    if (self.peek().kind == .star) {
+      const save = self.pos;
+      const lhs = try self.parseUnary();
+      if (self.eatKind(.assign)) {
+        if (lhs.kind == .unary and lhs.op == .deref) {
+          const value = try self.parseExpr();
+          if (!self.eatKind(.semicolon)) self.err("expected ';'");
+          const s = try self.mkStmt(.{ .kind = .assign, .target = lhs, .value = value });
+          try stmts.append(s);
+          return;
+        }
+        self.err("invalid assignment target");
+        const value = try self.parseExpr();
+        if (!self.eatKind(.semicolon)) self.err("expected ';'");
+        const s = try self.mkStmt(.{ .kind = .expr_stmt, .value = value });
+        try stmts.append(s);
+        return;
+      }
+      self.pos = save;
     }
     if (self.eatText("if")) {
       if (!self.eatKind(.lparen)) {
@@ -359,6 +392,18 @@ pub const Parser = struct {
       const n = try self.mkExpr(.{ .kind = .unary, .op = .not, .operand = operand });
       return n;
     }
+    if (self.checkKind(.amp)) {
+      _ = self.advance();
+      const operand = try self.parseUnary();
+      const n = try self.mkExpr(.{ .kind = .unary, .op = .addr, .operand = operand });
+      return n;
+    }
+    if (self.checkKind(.star)) {
+      _ = self.advance();
+      const operand = try self.parseUnary();
+      const n = try self.mkExpr(.{ .kind = .unary, .op = .deref, .operand = operand });
+      return n;
+    }
     return self.parsePostfix();
   }
 
@@ -434,6 +479,7 @@ pub const Parser = struct {
       },
       else => {
         self.err("unexpected token");
+        _ = self.advance();
         return try self.mkExpr(.{ .kind = .int_lit, .text = "" });
       },
     }

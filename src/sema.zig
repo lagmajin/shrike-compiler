@@ -35,6 +35,26 @@ const Analyzer = struct {
         return .Int;
       },
       .unary => {
+        if (e.op == .addr) {
+          if (e.operand.?.kind != .ident) {
+            self.err("address-of '&' requires a variable");
+            return .PtrInt;
+          }
+          const t = try self.checkExpr(e.operand.?);
+          return ast.ptrTo(t);
+        }
+        if (e.op == .deref) {
+          const t = try self.checkExpr(e.operand.?);
+          const elem = ast.elemTy(t) orelse {
+            self.err("cannot dereference non-pointer type");
+            return .Int;
+          };
+          if (elem == .Void) {
+            self.err("cannot dereference 'void*'");
+            return .Int;
+          }
+          return elem;
+        }
         const t = try self.checkExpr(e.operand.?);
         if (e.op == .neg) {
           if (t != .Int and t != .Float) {
@@ -122,6 +142,12 @@ const Analyzer = struct {
         try self.vars.put(s.name, t);
       },
       .assign => {
+        if (s.target) |tgt| {
+          const vt = try self.checkExpr(tgt);
+          const t = try self.checkExpr(s.value.?);
+          if (t != vt) self.err("assignment type mismatch");
+          return;
+        }
         const vt = self.vars.get(s.name) orelse {
           self.err("assignment to undeclared variable");
           return;

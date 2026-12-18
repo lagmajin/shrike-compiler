@@ -1,8 +1,37 @@
 const std = @import("std");
 
-pub const Ty = enum { Int, Float, Bool, Char, Void };
+pub const Ty = enum { Int, Float, Bool, Char, Void, PtrInt, PtrFloat, PtrBool, PtrChar, PtrVoid };
 
-pub const Op = enum { add, sub, mul, div, mod, eq, ne, lt, le, gt, ge, neg, not, and_, or_ };
+pub fn isPtr(t: Ty) bool {
+  return switch (t) {
+    .PtrInt, .PtrFloat, .PtrBool, .PtrChar, .PtrVoid => true,
+    else => false,
+  };
+}
+
+pub fn elemTy(t: Ty) ?Ty {
+  return switch (t) {
+    .PtrInt => .Int,
+    .PtrFloat => .Float,
+    .PtrBool => .Bool,
+    .PtrChar => .Char,
+    .PtrVoid => .Void,
+    else => null,
+  };
+}
+
+pub fn ptrTo(t: Ty) Ty {
+  return switch (t) {
+    .Int => .PtrInt,
+    .Float => .PtrFloat,
+    .Bool => .PtrBool,
+    .Char => .PtrChar,
+    .Void => .PtrVoid,
+    else => .PtrVoid,
+  };
+}
+
+pub const Op = enum { add, sub, mul, div, mod, eq, ne, lt, le, gt, ge, neg, not, and_, or_, addr, deref };
 
 pub const ExprKind = enum { int_lit, float_lit, bool_lit, char_lit, ident, unary, binary, call };
 
@@ -26,6 +55,7 @@ pub const Stmt = struct {
   name: []const u8 = "",
   value: ?*Expr = null,
   cond: ?*Expr = null,
+  target: ?*Expr = null,
   then: std.ArrayList(*Stmt) = undefined,
   else_body: ?std.ArrayList(*Stmt) = null,
 };

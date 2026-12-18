@@ -9,6 +9,7 @@ fn llTy(t: ast.Ty) []const u8 {
     .Bool => "i1",
     .Char => "i8",
     .Void => "void",
+    .PtrInt, .PtrFloat, .PtrBool, .PtrChar, .PtrVoid => "ptr",
   };
 }
 
@@ -70,7 +71,22 @@ const Gen = struct {
 
   fn emitStmt(self: *Gen, s: *ast.Stmt) anyerror!void {
     switch (s.kind) {
-      .let, .assign => {
+      .let => {
+        const v = try self.emitExpr(s.value.?);
+        const vi = self.vars.get(s.name) orelse {
+          return;
+        };
+        try self.emit("  store {s} {s}, ptr {s}\n", .{ llTy(vi.ty), v.s, vi.reg });
+      },
+      .assign => {
+        if (s.target) |tgt| {
+          if (tgt.kind == .unary and tgt.op == .deref) {
+            const pv = try self.emitExpr(tgt.operand.?);
+            const v = try self.emitExpr(s.value.?);
+            try self.emit("  store {s} {s}, ptr {s}\n", .{ llTy(v.ty), v.s, pv.s });
+          }
+          return;
+        }
         const v = try self.emitExpr(s.value.?);
         const vi = self.vars.get(s.name) orelse {
           return;
@@ -152,6 +168,22 @@ const Gen = struct {
         return .{ .s = t, .ty = vi.ty };
       },
       .unary => {
+        if (e.op == .addr) {
+          const op = e.operand.?;
+          if (op.kind == .ident) {
+            if (self.vars.get(op.text)) |vi| {
+              return .{ .s = vi.reg, .ty = ast.ptrTo(vi.ty) };
+            }
+          }
+          return .{ .s = "null", .ty = .PtrInt };
+        }
+        if (e.op == .deref) {
+          const v = try self.emitExpr(e.operand.?);
+          const elem = ast.elemTy(v.ty) orelse return .{ .s = "0", .ty = .Int };
+          const t = try self.newTmp();
+          try self.emit("  {s} = load {s}, ptr {s}\n", .{ t, llTy(elem), v.s });
+          return .{ .s = t, .ty = elem };
+        }
         const v = try self.emitExpr(e.operand.?);
         const t = try self.newTmp();
         if (e.op == .neg) {

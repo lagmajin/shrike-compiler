@@ -8,11 +8,11 @@ importStmt := "import" STRING ";"
 fndef      := ["extern"] "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] block
 externDecl := "extern" "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] ";"
 param      := IDENT ":" typ
-typ        := "int" | "float" | "bool" | "char" | "void"
+typ        := ["*"] ("int" | "float" | "bool" | "char" | "void")
 block      := "{" stmt* "}"
 stmt       := letStmt | assignStmt | ifStmt | whileStmt | returnStmt | exprStmt
 letStmt    := "let" IDENT "=" expr ";"
-assignStmt := IDENT "=" expr ";"
+assignStmt := (IDENT | "*" unary) "=" expr ";"
 ifStmt     := "if" "(" expr ")" block ["else" block]
 whileStmt  := "while" "(" expr ")" block
 returnStmt := "return" [expr] ";"
@@ -23,7 +23,7 @@ logicalAnd := comparison ("&&" comparison)*
 comparison := additive (("=="|"!="|"<"|"<="|">"|">=") additive)*
 additive   := multiplicative (("+"|"-") multiplicative)*
 multiplicative := unary (("*"|"/"|"%") unary)*
-unary      := "-" unary | "!" unary | postfix
+unary      := "-" unary | "!" unary | "&" unary | "*" unary | postfix
 postfix    := primary ("(" [expr ("," expr)*] ")")?
 primary    := INT | FLOAT | BOOL | CHAR | IDENT | "(" expr ")"
 ```
@@ -53,6 +53,12 @@ primary    := INT | FLOAT | BOOL | CHAR | IDENT | "(" expr ")"
   void 関数では `return;` のみ可。
 - 関数呼び出し: 引数の個数と各引数の型が一致しなければならない。
 - `print(e)`: 引数は int / float / bool のいずれか（1引数のみ）。
+- ポインタ型: 単一レベルのみ（`*int`, `*float`, `*bool`, `*char`, `*void`）。
+- `&x`: 変数 `x` のアドレスをとり `*T` を返す（`&` の対象は変数のみ）。
+- `*p`: `p` は `*T` でなければならず、`T` を返す。`*void` のデリファレンスは禁止。
+- `*p = e;`: `p` は `*T`、`e` の型は `T` と一致しなければならない。
+- ポインタの `==` / `!=` は同型同士で可（大小比較は不可）。ポインタ演算は未対応。
+- 複数レベルのポインタ（`**int`）は診断エラー。
 
 ## エラー
 
@@ -68,8 +74,9 @@ primary    := INT | FLOAT | BOOL | CHAR | IDENT | "(" expr ")"
 `extern fn` 宣言は外部 C ABI の関数を宣言する（本体なし）。
 `shrike import <header.h>` でバインディングファイルだけを生成することもできる。
 
-- C の `int` / `float` / `char` / `void` のみ対応（プロトタイプ段階）。
-- ポインタ / 参照 / 構造体 / `double` などは未対応で、ミスコンパイルせず
+- C の `int` / `float` / `char` / `void` と、その単一レベルポインタ（`int*` → `*int`、
+  `const` 修飾子は無視）に対応（プロトタイプ段階）。ポインタ戻り値も対応。
+- 参照 / 複数レベルポインタ / 構造体 / `double` などは未対応で、ミスコンパイルせず
   診断エラーで失敗する。
 - ヘッダー解析結果は「コンパイラバージョン + ヘッダー内容」の SHA-256 を
   キーに `.shrike-cache/` へキャッシュされ、変更がなければ再解析を省略する。

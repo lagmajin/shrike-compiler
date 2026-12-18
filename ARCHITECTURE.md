@@ -17,7 +17,10 @@ tests/
   sample.sk        -- 正常系サンプル
   float.sk         -- float 演算サンプル
   ops.sk           -- 論理演算・char リテラルサンプル
+  pointers.sk      -- ポインタ演算サンプル (&x / *p / *p = e)
+  foreign_ptr.sk   -- import 経由で C 関数に *int を渡すサンプル
   bad_types.sk     -- 診断系サンプル
+  bad_pointer.sk   -- ポインタ誤用の診断サンプル
   use_foreign.sk   -- 外部 C 関数呼び出し（手動バインディング）
   use_foreign_import.sk -- import 文による外部 C 関数呼び出し
   incremental/     -- 関数単位差分コンパイル確認用サンプル (a/b/c/d_sigchange)
@@ -66,7 +69,11 @@ header.h
   (`*Expr`, `*Stmt`) で表現する。ノードはアリーナアロケータ上に確保する。
 - コード生成は LLVM IR テキストの直接出力とし、LLVM ライブラリへのリンクは
   行わない。ネイティブ化は既存の clang (`zig cc`) に委譲する。
-- 型は `int`, `float`, `bool`, `char`, `void` の5種。
+- 型は `int`, `float`, `bool`, `char`, `void` と単一レベルポインタ
+  (`PtrInt` などの `Ty` enum バリアント)。LLVM IR ではポインタは opaque `ptr`。
+  複数レベルポインタ・構造体ポインタは Phase 2 の後半で実装予定。
+- ポインタ操作: `&x` は変数の alloca をそのままポインタ値として返し、
+  `*p` は `load`、`*p = e` は `store` に変換する。
 - 変数スコープは Phase 1 では関数単位のフラットスコープとし、宣言順に可視。
 - 関数は `fn name(param: type, ...) -> retType { ... }` 形式。
 - `print` は `printf` にマッピングする（float は ABI に合わせて double へ fpext、
@@ -88,8 +95,9 @@ header.h
   理由: ホスト環境に LLVM 開発ファイルを要求せず、ビルド環境を最小化できる。
   別バックエンド追加時は codegen を差し替え可能。
 - C ヘッダー解析は Phase 1 プロトタイプとして独自の軽量スキャナで行う
-  （`extern "C"`, コメント, `#` ディレクティブ, 基本型 C ABI 宣言のみ対応）。
-  Phase 4 で Clang AST ベースの本格 Importer に置き換える。
+  （`extern "C"`, コメント, `#` ディレクティブ, 基本型 C ABI 宣言 + 単一レベル
+  ポインタ, `const`/`volatile`/`restrict` 無視）。Phase 4 で Clang AST ベースの
+  本格 Importer に置き換える。解析器バージョンは `shrike-cppimport-v2`。
 - コンパイルキャッシュは単一ソース前提のファイル単位キャッシュ + 関数単位 IR
   キャッシュ。依存キーには呼び出し先シグネチャ・import ハッシュ・コンパイラ
   バージョンを含める。Phase 3 で複数モジュール・依存グラフ管理・常駐化へ拡張する。
@@ -102,6 +110,7 @@ header.h
 - ブロックごとのスコープは未実装（関数単位スコープ）。
 - `&&` / `||` の短絡評価は未実装。
 - if/else で return が先行する場合の後続文は無視される簡易実装。
-- C インポートは C ABI の基本型宣言のみ。クラス・テンプレート・COM・
-  ポインタ引数・double は未対応。
+- C インポートは C ABI の基本型宣言 + 単一レベルポインタのみ。クラス・
+  テンプレート・COM・複数レベルポインタ・構造体・double は未対応。
+- ポインタ演算、`null` リテラル、構造体/配列は未実装（Phase 2 の残り）。
 - 複数ファイルのモジュール化・差分コンパイル・常駐化は未着手（Phase 3）。

@@ -5,7 +5,7 @@ pub const TokKind = enum {
   plus, minus, star, slash, percent,
   eq_eq, ne, not_eq, lt, le, gt, ge,
   not, assign, colon, lparen, rparen, lbrace, rbrace, comma, semicolon,
-  amp_amp, pipe_pipe,
+  amp, amp_amp, pipe_pipe,
   eof,
 };
 
@@ -113,6 +113,7 @@ pub fn tokenize(src: []const u8, allocator: std.mem.Allocator) !std.ArrayList(To
         '<' => .lt,
         '>' => .gt,
         '=' => .assign,
+        '&' => .amp,
         ':' => .colon,
         '(' => .lparen,
         ')' => .rparen,

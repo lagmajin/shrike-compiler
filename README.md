@@ -16,15 +16,16 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 - リテラル（整数 / 浮動小数点 / bool / char）
 - 変数（`let` による宣言と代入）
 - 関数（パラメータと戻り値型 `->`）、外部 C 関数の `extern fn` 宣言
-- `import "header.h";` による C ヘッダーの自動取り込み（バインディング生成）
+- 単一レベルのポインタ型（`*int` など）、`&x` / `*p`、`*p = e` 代入
+- `import "header.h";` による C ヘッダーの自動取り込み（バインディング生成、ポインタ引数/戻り値対応）
 - 制御構文（`if` / `else` / `while` / `return`）
 - 式（算術演算子、比較演算子、論理 `&&` / `||`、単項 `-` / `!`、関数呼び出し、`print`）
 - セマンティック解析（未定義変数、再定義、型不一致、引数不一致、return 型不一致）
 
 ## 非対応（Phase 1 の明示的な打ち切り）
 
-- ポインタ / 参照 / 配列（シグネチャ上のポインタ引数も未対応）
-- 構造体 / 列挙型
+- 複数レベルのポインタ（`**int`）、構造体ポインタ、ポインタ演算、`null` リテラル
+- 参照 / 配列 / 構造体 / 列挙型
 - テンプレート / ジェネリクス
 - モジュール / 名前空間
 - 例外処理
@@ -100,6 +101,9 @@ zig-out\bin\shrike.exe import tests\cpp_dep\fastmath.h -o build\fastmath_binding
 - `tests/sample.sk`: 関数・while・if/else・print → 実行結果 `42,0,1,2,1`
 - `tests/float.sk`: float 演算 → 実行結果 `3.750000,1,1`
 - `tests/ops.sk`: `&&` / `||` / char リテラル → 実行結果 `1,1,0,1`
+- `tests/pointers.sk`: `&x` / `*p` / `*p = e` / ポインタ引数 → 実行結果 `42,43`
+- `tests/foreign_ptr.sk`: `import` 経由で C 関数に `*int` を渡す → `42,42`
+- `tests/bad_pointer.sk`: 非ポインタのデリファレンスを診断
 - `tests/bad_types.sk`: 型不一致・未定義変数を診断
 - `tests/cpp_dep/fastmath.h` + `tests/use_foreign_import.sk`: `import` 文経由の
   外部 C 関数呼び出し → 実行結果 `42,42`、キャッシュ hit も確認済み

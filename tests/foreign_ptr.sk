@@ -1,0 +1,9 @@
+import "cpp_dep/fastmath.h";
+
+fn main() -> int {
+  let v = 41;
+  fm_inc(&v);
+  print(v);
+  print(fm_read(&v));
+  return 0;
+}
