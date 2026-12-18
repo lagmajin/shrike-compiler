@@ -12,7 +12,7 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 
 ## 対応言語機能（Phase 1）
 
-- 静的型付け（int, uint, int64, uint64, float, double, bool, char, void）
+- 静的型付け（int, uint, short, ushort, int64, uint64, float, double, bool, char, void）
 - 整数リテラルは注釈・引数・比較相手などの整数型（uint/int64/uint64）へ暗黙に適合
 - リテラル（整数 / 浮動小数点 / `d` 付き double リテラル `1.5d` / bool / char / 文字列 `"..."` → `*char`）
 - 変数（`let` による宣言と代入）
@@ -246,10 +246,10 @@ zig-out\bin\shrike.exe tests\foreign_handle.sk -o build\fh.ll --clang W:\Compile
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1
 ```
 
-実行・リンク・出力比較（21プログラム）、診断（6件）、関数単位差分コンパイル（4ケース）、
+実行・リンク・出力比較（22プログラム）、診断（6件）、関数単位差分コンパイル（4ケース）、
 C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依存無効化・stdint 到達性）、
 `shrike build` による vcpkg 風 C API ライブラリ・C++ ブリッジ・共有 DLL のビルド/実行、
-常駐モードまでを自動で検証する（計 47 チェック）。
+常駐モードまでを自動で検証する（計 49 チェック）。
 
 個別テスト:
 
@@ -276,6 +276,10 @@ C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依�
   → 実行結果 `hello,1,11,1,0`
 - `tests/casts.sk`: 明示的キャスト（int↔uint↔double↔float、`(uint)(-1)`、`(*void)` 経由のポインタ往復）
   → 実行結果 `42,42.000000,42.000000,3,4294967295,100,7,2`
+- `tests/shorts.sk`: `short`/`ushort`（i16）の演算・print・符号反転キャストと wrap
+  → 実行結果 `7,60000,-5536,60000,-5,65531`
+- `tests/foreign_short.sk`: C ヘッダーの `short`/`unsigned short` フィールド・引数・戻り値を
+  Clang Importer で取り込み、`tests/cpp_dep/short_types.c` とリンク → 実行結果 `7,60000,30`
 - `tests/unsigned.sk`: `uint`/`uint64`/`int64`・符号なし除算/比較・ビット演算
   → 実行結果 `4000000000,4000000001,1,2000000000,5,4,4,16,2,4294967291,9000000000,1099511627776,-5`
 - `tests/foreign_unsigned.sk`: C の `unsigned int` / `unsigned long long` typedef 取り込みと呼び出し

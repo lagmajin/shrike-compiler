@@ -1,0 +1,9 @@
+import "cpp_dep/short_types.h";
+
+fn main() -> int {
+  print(st_add(3, 4));
+  print(st_wrap(60000));
+  let p: ShortPt = ShortPt { x: 10, y: 20 };
+  print(st_sum(&p));
+  return 0;
+}

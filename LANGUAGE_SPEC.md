@@ -45,6 +45,8 @@ primary    := INT | FLOAT | DOUBLE | BOOL | CHAR | STRING | "null" | IDENT | IDE
 |---|---|
 | int | 32ビット符号付き整数 |
 | uint | 32ビット符号なし整数 |
+| short | 16ビット符号付き整数 |
+| ushort | 16ビット符号なし整数 |
 | int64 | 64ビット符号付き整数 |
 | uint64 | 64ビット符号なし整数 |
 | float | 32ビット浮動小数点 |
@@ -165,10 +167,10 @@ C++ API のみのライブラリは C++ 側の薄い `extern "C"` ブリッジ�
   不透明ハンドルは `struct X_T {}` + `*X_T` として参照する。
 - Clang Importer の整数型対応: `unsigned int`/`unsigned long` → `uint`、
   `unsigned long long`/`unsigned __int64` → `uint64`、`long long`/`__int64` → `int64`、
-  `long` → `int`（Windows LLP64 前提）、`unsigned char`/`signed char` → `char`。
-  `short`/`unsigned short` は未対応（診断エラー）。
-- 参照 / 配列へのポインタ / `union` / 関数ポインタ / `short`・`unsigned short` /
-  可変長引数などは未対応で、ミスコンパイルせず診断エラーで失敗する。
+  `long` → `int`（Windows LLP64 前提）、`unsigned char`/`signed char` → `char`、
+  `short`/`signed short` → `short`、`unsigned short` → `ushort`（いずれも i16）。
+- 参照 / 配列へのポインタ / `union` / 関数ポインタ / 可変長引数などは未対応で、
+  ミスコンパイルせず診断エラーで失敗する。
 - ポインタは複数段（`int**`、`VkHandle*` = `**VkHandle_T` 等）に対応する。
 - ヘッダー解析結果は「コンパイラバージョン + ヘッダー内容 + `-I` ディレクトリ列」の
   SHA-256 をキーに `.shrike-cache/` へキャッシュされ、変更がなければ再解析を省略する。

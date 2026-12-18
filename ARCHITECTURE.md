@@ -210,9 +210,9 @@ header.h
      `extern "C"`・基本型・ポインタ・`struct`/`enum`/`typedef`・配列に対応。
   2. Clang Importer (`clangimport.zig`, `--clang`): Clang の JSON AST を利用。
      実ヘッダーに近い構文（不透明ハンドル、typedef 解決、enum 明示値、quoted #include の型）を扱える。
-     現状 `short`/`unsigned short`・`union`・関数ポインタ・可変長引数は
+     現状 `union`・関数ポインタ・可変長引数は
      未対応で、黙って通さず診断エラーにする。複数段ポインタ・
-     unsigned int/long/long long・long long・double は対応済み（Windows LLP64 前提）。
+     unsigned int/long/long long・long long・short/unsigned short・double は対応済み（Windows LLP64 前提）。
      キャッシュは依存ファイル（対象ヘッダーと loc.file に現れた全ファイル）の
      SHA-256 を記録し、読み込み時に再検証して依存変更を検出する。
      `zig cc` は `-Xclang -ast-dump=json` 時に終了コード非 0 を返すことがあるため、
@@ -234,9 +234,9 @@ header.h
 
 - ブロックごとのスコープは未実装（関数単位スコープ）。
 - if/else で return が先行する場合の後続文は無視される簡易実装。
-- C インポートは C ABI の基本型宣言 + 複数段ポインタ + `struct`/`enum`/`typedef` +
+- C インポートは C ABI の基本型宣言（short/ushort を含む）+ 複数段ポインタ + `struct`/`enum`/`typedef` +
   配列 + `double`/`uint`/`uint64`/`int64` のみ。クラス・テンプレート・COM・union・関数ポインタ・
-  short/unsigned short・可変長配列・配列へのポインタは未対応。
+  可変長配列・配列へのポインタは未対応。
 - 多次元配列、配列の値渡し/戻り値、ポインタ演算、RAII、
   構造体型をキャスト先に書くこと は未実装（Phase 2 の残り）。
 - 構造体の関数キャッシュキーには全構造体定義のシリアライズを含める

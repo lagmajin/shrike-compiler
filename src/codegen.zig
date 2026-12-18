@@ -36,6 +36,7 @@ fn appendEscapedByte(out: *std.ArrayList(u8), ch: u8) !void {
 fn intWidth(t: ast.Ty) ?u32 {
   return switch (t.kind) {
     .Char => 8,
+    .Short, .UShort => 16,
     .Int, .UInt => 32,
     .Int64, .UInt64 => 64,
     else => null,
@@ -43,11 +44,12 @@ fn intWidth(t: ast.Ty) ?u32 {
 }
 
 fn isSignedIntKind(t: ast.Ty) bool {
-  return t.kind == .Int or t.kind == .Int64;
+  return t.kind == .Int or t.kind == .Short or t.kind == .Int64;
 }
 
 fn isIntKind(t: ast.Ty) bool {
-  return t.ptr_depth == 0 and (t.kind == .Int or t.kind == .UInt or t.kind == .Int64 or t.kind == .UInt64 or t.kind == .Char);
+  return t.ptr_depth == 0 and (t.kind == .Int or t.kind == .UInt or t.kind == .Short or
+    t.kind == .UShort or t.kind == .Int64 or t.kind == .UInt64 or t.kind == .Char);
 }
 
 fn isFpKind(t: ast.Ty) bool {
@@ -90,6 +92,7 @@ const Gen = struct {
     if (t.kind == .NullPtr) return "ptr";
     switch (t.kind) {
       .Int, .UInt => return "i32",
+      .Short, .UShort => return "i16",
       .Int64, .UInt64 => return "i64",
       .Float => return "float",
       .Double => return "double",
@@ -708,6 +711,16 @@ const Gen = struct {
             const z = try self.newTmp();
             try self.emit("  {s} = zext i8 {s} to i32\n", .{ z, v.s });
             try self.emitGlobal("  {s} = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n", .{gname});
+            try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, i32 {s})\n", .{ self.prefix, id, gname, z });
+          } else if (v.ty.kind == .Short) {
+            const z = try self.newTmp();
+            try self.emit("  {s} = sext i16 {s} to i32\n", .{ z, v.s });
+            try self.emitGlobal("  {s} = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n", .{gname});
+            try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, i32 {s})\n", .{ self.prefix, id, gname, z });
+          } else if (v.ty.kind == .UShort) {
+            const z = try self.newTmp();
+            try self.emit("  {s} = zext i16 {s} to i32\n", .{ z, v.s });
+            try self.emitGlobal("  {s} = private unnamed_addr constant [4 x i8] c\"%u\\0A\\00\"\n", .{gname});
             try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, i32 {s})\n", .{ self.prefix, id, gname, z });
           } else {
             try self.emitGlobal("  {s} = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n", .{gname});

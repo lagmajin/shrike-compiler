@@ -283,6 +283,10 @@ pub const Parser = struct {
       base = ast.tyInt;
     } else if (std.mem.eql(u8, t, "uint")) {
       base = ast.tyUInt;
+    } else if (std.mem.eql(u8, t, "short")) {
+      base = ast.tyShort;
+    } else if (std.mem.eql(u8, t, "ushort")) {
+      base = ast.tyUShort;
     } else if (std.mem.eql(u8, t, "int64")) {
       base = ast.tyInt64;
     } else if (std.mem.eql(u8, t, "uint64")) {
@@ -357,6 +361,10 @@ pub const Parser = struct {
       base = ast.tyInt;
     } else if (std.mem.eql(u8, t, "uint")) {
       base = ast.tyUInt;
+    } else if (std.mem.eql(u8, t, "short")) {
+      base = ast.tyShort;
+    } else if (std.mem.eql(u8, t, "ushort")) {
+      base = ast.tyUShort;
     } else if (std.mem.eql(u8, t, "int64")) {
       base = ast.tyInt64;
     } else if (std.mem.eql(u8, t, "uint64")) {

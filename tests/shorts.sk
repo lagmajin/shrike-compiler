@@ -1,0 +1,15 @@
+fn main() -> int {
+  let a: short = 3;
+  let b: short = 4;
+  print(a + b);
+
+  let u: ushort = 60000;
+  print(u);
+  print((short)u);
+  print((ushort)(-5536));
+
+  let s: short = -5;
+  print(s);
+  print((ushort)s);
+  return 0;
+}

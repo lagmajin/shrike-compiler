@@ -45,7 +45,7 @@ pub fn typesAssignable(dst: ast.Ty, src: ast.Ty) bool {
 fn isNumericScalar(t: ast.Ty) bool {
   if (t.ptr_depth != 0) return false;
   return switch (t.kind) {
-    .Int, .UInt, .Int64, .UInt64, .Float, .Double => true,
+    .Int, .UInt, .Short, .UShort, .Int64, .UInt64, .Float, .Double => true,
     else => false,
   };
 }
@@ -53,7 +53,7 @@ fn isNumericScalar(t: ast.Ty) bool {
 fn isCastScalar(t: ast.Ty) bool {
   if (t.ptr_depth != 0) return false;
   return switch (t.kind) {
-    .Int, .UInt, .Int64, .UInt64, .Float, .Double, .Char => true,
+    .Int, .UInt, .Short, .UShort, .Int64, .UInt64, .Float, .Double, .Char => true,
     else => false,
   };
 }
@@ -252,7 +252,8 @@ const Analyzer = struct {
           if (at.kind == .Char and at.ptr_depth == 1) {
             return ast.tyVoid;
           }
-          if (at.ptr_depth != 0 or (at.kind != .Int and at.kind != .UInt and at.kind != .Int64 and
+          if (at.ptr_depth != 0 or (at.kind != .Int and at.kind != .UInt and at.kind != .Short and
+            at.kind != .UShort and at.kind != .Int64 and
             at.kind != .UInt64 and at.kind != .Float and at.kind != .Double and at.kind != .Bool))
           {
             self.err("print argument must be an integer, float, double, bool, or *char");

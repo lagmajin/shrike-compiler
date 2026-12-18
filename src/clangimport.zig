@@ -234,6 +234,12 @@ fn convertType(ctx: *Ctx, raw_in: []const u8, depth: usize) !?[]const u8 {
     std.mem.eql(u8, s, "unsigned char"))
   {
     base = "char";
+  } else if (std.mem.eql(u8, s, "short") or std.mem.eql(u8, s, "signed short") or
+    std.mem.eql(u8, s, "short int") or std.mem.eql(u8, s, "signed short int"))
+  {
+    base = "short";
+  } else if (std.mem.eql(u8, s, "unsigned short") or std.mem.eql(u8, s, "unsigned short int")) {
+    base = "ushort";
   } else if (std.mem.eql(u8, s, "void")) {
     base = "void";
   } else if (std.mem.eql(u8, s, "double")) {
@@ -554,7 +560,7 @@ pub fn importHeaderClang(
   cc_cmd: []const []const u8,
   include_dirs: []const []const u8,
 ) !cppimport.ImportResult {
-  const version = "shrike-clangimport-v4";
+  const version = "shrike-clangimport-v5";
   var hasher = std.crypto.hash.sha2.Sha256.init(.{});
   hasher.update(version);
   hasher.update(header_text);

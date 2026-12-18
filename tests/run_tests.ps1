@@ -62,6 +62,7 @@ Invoke-ProgramTest "multilevel" "tests\multilevel.sk" "42`n43"
 Invoke-ProgramTest "strings" "tests\strings.sk" "hello`n1`n11`n1`n0" $fastmathC
 Invoke-ProgramTest "unsigned" "tests\unsigned.sk" "4000000000`n4000000001`n1`n2000000000`n5`n4`n4`n16`n2`n4294967291`n9000000000`n1099511627776`n-5"
 Invoke-ProgramTest "casts" "tests\casts.sk" "42`n42.000000`n42.000000`n3`n4294967295`n100`n7`n2"
+Invoke-ProgramTest "shorts" "tests\shorts.sk" "7`n60000`n-5536`n60000`n-5`n65531"
 Invoke-ProgramTest "ops" "tests\ops.sk" "1`n1`n0`n1"
 Invoke-ProgramTest "short_circuit" "tests\short_circuit.sk" "1`n1`n1`n1`n1`n0`n1`n0`n1`n0`n1"
 Invoke-ProgramTest "arrays" "tests\arrays.sk" "10`n30`n5`n99`n11`n145"
@@ -214,6 +215,23 @@ if ($LASTEXITCODE -eq 0) {
   }
 } else {
   Fail "foreign unsigned link/run" "compile failed"
+}
+
+# short / unsigned short (i16) C types via Clang importer
+$sll = Join-Path $build "foreign_short.ll"
+$sexe = Join-Path $build "foreign_short.exe"
+$shortC = Join-Path $root "tests\cpp_dep\short_types.c"
+& $shrike "tests\foreign_short.sk" -o $sll --cache $clangCache --clang $zig 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  & $zig cc $sll $shortC -o $sexe 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $actual = (@(& $sexe) -join "`n").Trim()
+    if ($actual -eq "7`n60000`n30") { Pass "foreign short link/run" } else { Fail "foreign short link/run" "actual=[$actual]" }
+  } else {
+    Fail "foreign short link/run" "link failed"
+  }
+} else {
+  Fail "foreign short link/run" "compile failed"
 }
 
 # Unsupported C type must be diagnosed, not miscompiled

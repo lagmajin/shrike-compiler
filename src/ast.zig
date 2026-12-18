@@ -1,6 +1,6 @@
 const std = @import("std");
 
-pub const TyKind = enum { Int, UInt, Int64, UInt64, Float, Double, Bool, Char, Void, NullPtr, Struct, Array };
+pub const TyKind = enum { Int, UInt, Short, UShort, Int64, UInt64, Float, Double, Bool, Char, Void, NullPtr, Struct, Array };
 
 pub const Ty = struct {
   kind: TyKind,
@@ -28,6 +28,8 @@ pub const Ty = struct {
 
 pub const tyInt = Ty{ .kind = .Int };
 pub const tyUInt = Ty{ .kind = .UInt };
+pub const tyShort = Ty{ .kind = .Short };
+pub const tyUShort = Ty{ .kind = .UShort };
 pub const tyInt64 = Ty{ .kind = .Int64 };
 pub const tyUInt64 = Ty{ .kind = .UInt64 };
 pub const tyFloat = Ty{ .kind = .Float };
@@ -39,13 +41,13 @@ pub const tyVoid = Ty{ .kind = .Void };
 pub fn isInteger(t: Ty) bool {
   if (t.ptr_depth != 0) return false;
   return switch (t.kind) {
-    .Int, .UInt, .Int64, .UInt64 => true,
+    .Int, .UInt, .Short, .UShort, .Int64, .UInt64 => true,
     else => false,
   };
 }
 
 pub fn isUnsignedInt(t: Ty) bool {
-  return t.ptr_depth == 0 and (t.kind == .UInt or t.kind == .UInt64);
+  return t.ptr_depth == 0 and (t.kind == .UInt or t.kind == .UShort or t.kind == .UInt64);
 }
 
 pub fn isPtr(t: Ty) bool {
@@ -67,6 +69,8 @@ pub fn ptrTo(t: Ty) Ty {
 fn baseName(t: Ty) []const u8 {
   if (t.kind == .Struct and t.name.len > 0) return t.name;
   if (t.kind == .NullPtr) return "void";
+  if (t.kind == .Short) return "short";
+  if (t.kind == .UShort) return "ushort";
   return @tagName(t.kind);
 }
 
