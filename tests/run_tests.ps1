@@ -236,6 +236,23 @@ if ($LASTEXITCODE -eq 0) {
   Fail "foreign short link/run" "compile failed"
 }
 
+# C function-pointer callback: pass a Shrike function address (&cb) to a C API
+$cbll = Join-Path $build "callbacks.ll"
+$cbexe = Join-Path $build "callbacks.exe"
+$callbackC = Join-Path $root "tests\cpp_dep\callback.c"
+& $shrike "tests\callbacks.sk" -o $cbll --cache $clangCache --clang $zig 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  & $zig cc $cbll $callbackC -o $cbexe 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $actual = (@(& $cbexe) -join "`n").Trim()
+    if ($actual -eq "60") { Pass "C callback function pointer" } else { Fail "C callback function pointer" "actual=[$actual]" }
+  } else {
+    Fail "C callback function pointer" "link failed"
+  }
+} else {
+  Fail "C callback function pointer" "compile failed"
+}
+
 # Unsupported C type must be diagnosed, not miscompiled
 $badErr = (& $shrike import "tests\cpp_dep\bad_union.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
 if ($LASTEXITCODE -ne 0 -and $badErr -match "union") {

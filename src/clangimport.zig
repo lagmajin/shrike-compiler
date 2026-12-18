@@ -168,10 +168,12 @@ fn convertType(ctx: *Ctx, raw_in: []const u8, depth: usize) !?[]const u8 {
   var s = stripQualifiers(raw_in);
   if (s.len == 0) return null;
 
-  // Reject function pointer / function types early.
+  // Function pointer / function declarator types lower to an opaque callback pointer
+  // (*void) at the C ABI boundary. Shrike does not model call signatures as first-class
+  // types and never calls through the pointer itself; the C side keeps the real prototype
+  // and performs the call, while Shrike passes function addresses (&name) and null.
   if (std.mem.indexOfScalar(u8, s, '(') != null) {
-    ctx.errFmt("function pointer types are not supported: '{s}'", .{raw_in});
-    return null;
+    return "*void";
   }
 
   // Array types: clang prints e.g. "int[4]" or "struct FmVec[2]"
@@ -560,7 +562,7 @@ pub fn importHeaderClang(
   cc_cmd: []const []const u8,
   include_dirs: []const []const u8,
 ) !cppimport.ImportResult {
-  const version = "shrike-clangimport-v5";
+  const version = "shrike-clangimport-v6";
   var hasher = std.crypto.hash.sha2.Sha256.init(.{});
   hasher.update(version);
   hasher.update(header_text);

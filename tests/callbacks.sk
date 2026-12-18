@@ -1,0 +1,11 @@
+import "cpp_dep/callback.h";
+
+fn my_cb(v: int, ud: *void) -> int {
+  return v * 10;
+}
+
+fn main() -> int {
+  let r = cb_run(&my_cb, 0, 4, null);
+  print(r);
+  return 0;
+}

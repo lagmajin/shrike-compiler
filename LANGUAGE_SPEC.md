@@ -174,8 +174,11 @@ C++ API のみのライブラリは C++ 側の薄い `extern "C"` ブリッジ�
   `unsigned long long`/`unsigned __int64` → `uint64`、`long long`/`__int64` → `int64`、
   `long` → `int`（Windows LLP64 前提）、`unsigned char`/`signed char` → `char`、
   `short`/`signed short` → `short`、`unsigned short` → `ushort`（いずれも i16）。
-- 参照 / 配列へのポインタ / `union` / 関数ポインタ / 可変長引数などは未対応で、
-  ミスコンパイルせず診断エラーで失敗する。
+- 参照 / 配列へのポインタ / `union` / 可変長引数などは未対応で、ミスコンパイルせず診断エラーで失敗する。
+- 関数ポインタは C ABI 境界で opaque な `*void` コールバックポインタとして扱う。Shrike では
+  `&関数名` で関数アドレス（`*void`）を作り、C 側のコールバック引数へ渡せる。C 側が実際の
+  プロトタイプで呼び出し、Shrike 側からポインタ経由で間接呼び出しすることや、コールバックの
+  シグネチャを Shrike 側で検査することは未対応。
 - ポインタは複数段（`int**`、`VkHandle*` = `**VkHandle_T` 等）に対応する。
 - ヘッダー解析結果は「コンパイラバージョン + ヘッダー内容 + `-I` ディレクトリ列」の
   SHA-256 をキーに `.shrike-cache/` へキャッシュされ、変更がなければ再解析を省略する。

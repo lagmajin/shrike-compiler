@@ -506,6 +506,12 @@ const Gen = struct {
             if (self.vars.get(op.text)) |vi| {
               return .{ .s = vi.reg, .ty = ast.ptrTo(vi.ty) };
             }
+            if (self.sigs.contains(op.text)) {
+              return .{
+                .s = try std.fmt.allocPrint(self.alloc, "@{s}", .{op.text}),
+                .ty = .{ .kind = .Void, .ptr_depth = 1 },
+              };
+            }
           }
           if (op.kind == .field_access) {
             const addr = try self.emitFieldAddr(op);

@@ -27,7 +27,9 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 - `import "header.h";` による C ヘッダーの自動取り込み（バインディング生成、ポインタ引数/戻り値、
   `struct` 定義、`enum` 定義、`typedef`（基本型・ポインタ・構造体別名）、配列フィールド/配列引数対応）
 - Clang 連携 Importer（`--clang <zig-or-clang>`）: Clang の JSON AST から
-  `struct` / `enum` / `typedef` / 関数宣言を抽出（不透明ハンドル `typedef struct X* H;` 対応）
+  `struct` / `enum` / `typedef` / 関数宣言を抽出（不透明ハンドル `typedef struct X* H;` 対応）。
+  関数ポインタは opaque な `*void` コールバックとして扱い、Shrike 側は `&fn` で関数アドレスを
+  C へ渡せる（C 側が実プロトタイプで呼び出す）
 - 共有ライブラリ: `export fn` で関数を DLL エクスポートし、`shrike build --shared` で
   `.dll` を生成、利用側は `extern fn` + `-l` でリンク可能
 - 制御構文（`if` / `else` / `while` / `for` / `return` / `break` / `continue`）
@@ -40,7 +42,7 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 - 構造体型をキャスト先に書くこと（`(Point*)p` 等。プリミティブ/ポインタ型のキャストのみ）
 - 多次元配列、配列へのポインタ（`*[4]int`）、配列の値渡し/戻り値（要素ポインタは可）
 - 参照 / RAII
-- C ヘッダーの未対応構文（`union`・関数ポインタ・可変長配列など）
+- C ヘッダーの未対応構文（`union`・可変長引数など）
 - 自己参照構造体の値メンバ（再帰的な構造体はポインタ経由のみ未実装）
 - テンプレート / ジェネリクス
 - モジュール / 名前空間
@@ -249,7 +251,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1
 実行・リンク・出力比較（24プログラム）、診断（6件）、関数単位差分コンパイル（4ケース）、
 C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依存無効化・stdint 到達性）、
 `shrike build` による vcpkg 風 C API ライブラリ・C++ ブリッジ・共有 DLL のビルド/実行、
-常駐モードまでを自動で検証する（計 51 チェック）。
+常駐モードまでを自動で検証する（計 52 チェック）。
 
 個別テスト:
 
@@ -281,6 +283,8 @@ C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依�
   → 実行結果 `7,60000,-5536,60000,-5,65531`
 - `tests/foreign_short.sk`: C ヘッダーの `short`/`unsigned short` フィールド・引数・戻り値を
   Clang Importer で取り込み、`tests/cpp_dep/short_types.c` とリンク → 実行結果 `7,60000,30`
+- `tests/callbacks.sk` + `tests/cpp_dep/callback.c`: C の関数ポインタ引数へ Shrike 関数を
+  `&my_cb` で渡し、C 側からコールバック → 実行結果 `60`
 - `tests/unsigned.sk`: `uint`/`uint64`/`int64`・符号なし除算/比較・ビット演算
   → 実行結果 `4000000000,4000000001,1,2000000000,5,4,4,16,2,4294967291,9000000000,1099511627776,-5`
 - `tests/foreign_unsigned.sk`: C の `unsigned int` / `unsigned long long` typedef 取り込みと呼び出し

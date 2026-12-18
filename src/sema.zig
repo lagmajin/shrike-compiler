@@ -147,6 +147,12 @@ const Analyzer = struct {
             self.err("address-of '&' requires a variable or field");
             return ast.tyInt;
           }
+          // Address of a function: opaque callback pointer (*void) for C interop.
+          if (op.kind == .ident and self.sigs.contains(op.text)) {
+            const ft: ast.Ty = .{ .kind = .Void, .ptr_depth = 1 };
+            op.resolved_ty = ft;
+            return ft;
+          }
           const t = try self.checkExpr(op);
           if (t.kind == .Array) {
             self.err("pointer to array is not supported");
