@@ -42,6 +42,34 @@ pub fn typesAssignable(dst: ast.Ty, src: ast.Ty) bool {
   return false;
 }
 
+fn isNumericScalar(t: ast.Ty) bool {
+  if (t.ptr_depth != 0) return false;
+  return switch (t.kind) {
+    .Int, .UInt, .Int64, .UInt64, .Float, .Double => true,
+    else => false,
+  };
+}
+
+fn isIntLiteralExpr(e: *ast.Expr) bool {
+  if (e.kind == .int_lit) return true;
+  if (e.kind == .unary and e.op == .neg and e.operand != null and e.operand.?.kind == .int_lit) return true;
+  return false;
+}
+
+fn coerceIntLiteral(e: *ast.Expr, target: ast.Ty) bool {
+  if (!ast.isInteger(target)) return false;
+  if (e.kind == .int_lit) {
+    e.resolved_ty = target;
+    return true;
+  }
+  if (e.kind == .unary and e.op == .neg and e.operand != null and e.operand.?.kind == .int_lit) {
+    e.operand.?.resolved_ty = target;
+    e.resolved_ty = target;
+    return true;
+  }
+  return false;
+}
+
 const Analyzer = struct {
   alloc: std.mem.Allocator,
   sigs: *const std.StringHashMap(FuncSig),
@@ -60,6 +88,18 @@ const Analyzer = struct {
     const t = try self.checkExprInner(e);
     e.resolved_ty = t;
     return t;
+  }
+
+  fn checkExprExpected(self: *Analyzer, e: *ast.Expr, expected: ast.Ty) anyerror!ast.Ty {
+    if (isIntLiteralExpr(e) and ast.isInteger(expected)) {
+      _ = coerceIntLiteral(e, expected);
+      return expected;
+    }
+    if (e.kind == .null_lit and ast.isPtr(expected)) {
+      e.resolved_ty = expected;
+      return expected;
+    }
+    return try self.checkExpr(e);
   }
 
   fn checkExprInner(self: *Analyzer, e: *ast.Expr) anyerror!ast.Ty {
@@ -106,8 +146,15 @@ const Analyzer = struct {
         }
         const t = try self.checkExpr(e.operand.?);
         if (e.op == .neg) {
-          if (t.ptr_depth != 0 or (t.kind != .Int and t.kind != .Float and t.kind != .Double)) {
+          if (!isNumericScalar(t)) {
             self.err("unary '-' requires int, float, or double");
+            return ast.tyInt;
+          }
+          return t;
+        }
+        if (e.op == .bitnot) {
+          if (!ast.isInteger(t)) {
+            self.err("unary '~' requires an integer operand");
             return ast.tyInt;
           }
           return t;
@@ -119,15 +166,32 @@ const Analyzer = struct {
         return t;
       },
       .binary => {
-        const lt = try self.checkExpr(e.lhs.?);
-        const rt = try self.checkExpr(e.rhs.?);
+        var lt = try self.checkExpr(e.lhs.?);
+        var rt = try self.checkExpr(e.rhs.?);
+        if (ast.isInteger(rt) and rt.kind != .Int and isIntLiteralExpr(e.lhs.?)) {
+          if (coerceIntLiteral(e.lhs.?, rt)) lt = rt;
+        } else if (ast.isInteger(lt) and lt.kind != .Int and isIntLiteralExpr(e.rhs.?)) {
+          if (coerceIntLiteral(e.rhs.?, lt)) rt = lt;
+        }
         switch (e.op) {
           .add, .sub, .mul, .div, .mod => {
-            if (!lt.eql(rt) or lt.ptr_depth != 0 or
-              (lt.kind != .Int and lt.kind != .Float and lt.kind != .Double))
-            {
+            if (!lt.eql(rt) or !isNumericScalar(lt)) {
               self.err("arithmetic operands must have the same numeric type");
               return lt;
+            }
+            return lt;
+          },
+          .band, .bor, .bxor => {
+            if (!lt.eql(rt) or !ast.isInteger(lt) or !ast.isInteger(rt)) {
+              self.err("bitwise operators require operands of the same integer type");
+              return ast.tyInt;
+            }
+            return lt;
+          },
+          .shl, .shr => {
+            if (!lt.eql(rt) or !ast.isInteger(lt) or !ast.isInteger(rt)) {
+              self.err("shift operators require operands of the same integer type");
+              return ast.tyInt;
             }
             return lt;
           },
@@ -142,9 +206,7 @@ const Analyzer = struct {
             return ast.tyBool;
           },
           .lt, .le, .gt, .ge => {
-            if (!lt.eql(rt) or lt.ptr_depth != 0 or
-              (lt.kind != .Int and lt.kind != .Float and lt.kind != .Double))
-            {
+            if (!lt.eql(rt) or !isNumericScalar(lt)) {
               self.err("ordering comparison requires int, float, or double operands of the same type");
             }
             return ast.tyBool;
@@ -168,8 +230,10 @@ const Analyzer = struct {
           if (at.kind == .Char and at.ptr_depth == 1) {
             return ast.tyVoid;
           }
-          if (at.ptr_depth != 0 or (at.kind != .Int and at.kind != .Float and at.kind != .Double and at.kind != .Bool)) {
-            self.err("print argument must be int, float, double, bool, or *char");
+          if (at.ptr_depth != 0 or (at.kind != .Int and at.kind != .UInt and at.kind != .Int64 and
+            at.kind != .UInt64 and at.kind != .Float and at.kind != .Double and at.kind != .Bool))
+          {
+            self.err("print argument must be an integer, float, double, bool, or *char");
           }
           return ast.tyVoid;
         }
@@ -182,7 +246,7 @@ const Analyzer = struct {
           return sig.retTy;
         }
         for (e.args.items, 0..) |a, i| {
-          const at = try self.checkExpr(a);
+          const at = try self.checkExprExpected(a, sig.params[i]);
           if (!typesAssignable(sig.params[i], at)) self.err("argument type mismatch in function call");
         }
         return sig.retTy;
@@ -202,7 +266,7 @@ const Analyzer = struct {
             }
           }
           if (found) |fv| {
-            const vt = try self.checkExpr(fv);
+            const vt = try self.checkExprExpected(fv, f.ty);
             if (!typesAssignable(f.ty, vt)) self.err("struct literal field type mismatch");
           } else {
             self.err("missing field in struct literal");
@@ -292,11 +356,13 @@ const Analyzer = struct {
   fn checkStmt(self: *Analyzer, s: *ast.Stmt) anyerror!void {
     switch (s.kind) {
       .let => {
-        const vt = try self.checkExpr(s.value.?);
-        var var_ty = vt;
+        var var_ty: ast.Ty = undefined;
         if (s.ty) |ann| {
+          const vt = try self.checkExprExpected(s.value.?, ann);
           if (!typesAssignable(ann, vt)) self.err("let type mismatch");
           var_ty = ann;
+        } else {
+          var_ty = try self.checkExpr(s.value.?);
         }
         if (self.vars.contains(s.name)) self.err("redefinition of variable");
         try self.vars.put(s.name, var_ty);
@@ -304,7 +370,7 @@ const Analyzer = struct {
       .assign => {
         if (s.target) |tgt| {
           const vt = try self.checkExpr(tgt);
-          const t = try self.checkExpr(s.value.?);
+          const t = try self.checkExprExpected(s.value.?, vt);
           if (!typesAssignable(vt, t)) self.err("assignment type mismatch");
           return;
         }
@@ -312,7 +378,7 @@ const Analyzer = struct {
           self.err("assignment to undeclared variable");
           return;
         };
-        const t = try self.checkExpr(s.value.?);
+        const t = try self.checkExprExpected(s.value.?, vt);
         if (!typesAssignable(vt, t)) self.err("assignment type mismatch");
       },
       .if_ => {
@@ -333,7 +399,7 @@ const Analyzer = struct {
       },
       .return_ => {
         if (s.value) |v| {
-          const t = try self.checkExpr(v);
+          const t = try self.checkExprExpected(v, self.curFn.retTy);
           if (self.curFn.retTy.kind == .Void) {
             self.err("void function cannot return a value");
           } else if (!typesAssignable(self.curFn.retTy, t)) {

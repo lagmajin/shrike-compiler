@@ -5,7 +5,7 @@ pub const TokKind = enum {
   plus, minus, star, slash, percent,
   eq_eq, ne, not_eq, lt, le, gt, ge,
   not, assign, colon, dot, lparen, rparen, lbrace, rbrace, lbracket, rbracket, comma, semicolon,
-  amp, amp_amp, pipe_pipe,
+  amp, amp_amp, pipe, pipe_pipe, caret, tilde, shl, shr,
   eof,
 };
 
@@ -102,6 +102,8 @@ pub fn tokenize(src: []const u8, allocator: std.mem.Allocator) !std.ArrayList(To
       if (std.mem.eql(u8, two, ">=")) { try toks.append(.{ .kind = .ge, .text = ">=", .line = l, .col = cc }); i += 2; continue; }
       if (std.mem.eql(u8, two, "&&")) { try toks.append(.{ .kind = .amp_amp, .text = "&&", .line = l, .col = cc }); i += 2; continue; }
       if (std.mem.eql(u8, two, "||")) { try toks.append(.{ .kind = .pipe_pipe, .text = "||", .line = l, .col = cc }); i += 2; continue; }
+      if (std.mem.eql(u8, two, "<<")) { try toks.append(.{ .kind = .shl, .text = "<<", .line = l, .col = cc }); i += 2; continue; }
+      if (std.mem.eql(u8, two, ">>")) { try toks.append(.{ .kind = .shr, .text = ">>", .line = l, .col = cc }); i += 2; continue; }
     }
     const k: TokKind = blk: {
       break :blk switch (c) {
@@ -115,6 +117,9 @@ pub fn tokenize(src: []const u8, allocator: std.mem.Allocator) !std.ArrayList(To
         '>' => .gt,
         '=' => .assign,
         '&' => .amp,
+        '|' => .pipe,
+        '^' => .caret,
+        '~' => .tilde,
         ':' => .colon,
         '.' => .dot,
         '(' => .lparen,

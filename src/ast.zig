@@ -1,6 +1,6 @@
 const std = @import("std");
 
-pub const TyKind = enum { Int, Float, Double, Bool, Char, Void, NullPtr, Struct, Array };
+pub const TyKind = enum { Int, UInt, Int64, UInt64, Float, Double, Bool, Char, Void, NullPtr, Struct, Array };
 
 pub const Ty = struct {
   kind: TyKind,
@@ -27,11 +27,26 @@ pub const Ty = struct {
 };
 
 pub const tyInt = Ty{ .kind = .Int };
+pub const tyUInt = Ty{ .kind = .UInt };
+pub const tyInt64 = Ty{ .kind = .Int64 };
+pub const tyUInt64 = Ty{ .kind = .UInt64 };
 pub const tyFloat = Ty{ .kind = .Float };
 pub const tyDouble = Ty{ .kind = .Double };
 pub const tyBool = Ty{ .kind = .Bool };
 pub const tyChar = Ty{ .kind = .Char };
 pub const tyVoid = Ty{ .kind = .Void };
+
+pub fn isInteger(t: Ty) bool {
+  if (t.ptr_depth != 0) return false;
+  return switch (t.kind) {
+    .Int, .UInt, .Int64, .UInt64 => true,
+    else => false,
+  };
+}
+
+pub fn isUnsignedInt(t: Ty) bool {
+  return t.ptr_depth == 0 and (t.kind == .UInt or t.kind == .UInt64);
+}
 
 pub fn isPtr(t: Ty) bool {
   return t.ptr_depth > 0;
@@ -69,7 +84,7 @@ pub fn tyName(alloc: std.mem.Allocator, t: Ty) ![]const u8 {
   return out.toOwnedSlice();
 }
 
-pub const Op = enum { add, sub, mul, div, mod, eq, ne, lt, le, gt, ge, neg, not, and_, or_, addr, deref };
+pub const Op = enum { add, sub, mul, div, mod, eq, ne, lt, le, gt, ge, neg, not, and_, or_, addr, deref, band, bor, bxor, shl, shr, bitnot };
 
 pub const ExprKind = enum { int_lit, float_lit, double_lit, bool_lit, char_lit, string_lit, null_lit, ident, unary, binary, call, struct_lit, field_access, array_lit, index };
 

@@ -12,7 +12,8 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 
 ## 対応言語機能（Phase 1）
 
-- 静的型付け（int, float, double, bool, char, void）
+- 静的型付け（int, uint, int64, uint64, float, double, bool, char, void）
+- 整数リテラルは注釈・引数・比較相手などの整数型（uint/int64/uint64）へ暗黙に適合
 - リテラル（整数 / 浮動小数点 / `d` 付き double リテラル `1.5d` / bool / char / 文字列 `"..."` → `*char`）
 - 変数（`let` による宣言と代入）
 - 関数（パラメータと戻り値型 `->`）、外部 C 関数の `extern fn` 宣言
@@ -28,7 +29,7 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 - Clang 連携 Importer（`--clang <zig-or-clang>`）: Clang の JSON AST から
   `struct` / `enum` / `typedef` / 関数宣言を抽出（不透明ハンドル `typedef struct X* H;` 対応）
 - 制御構文（`if` / `else` / `while` / `return` / `break` / `continue`）
-- 式（算術演算子、比較演算子、論理 `&&` / `||`、単項 `-` / `!`、関数呼び出し、`print`）
+- 式（算術演算子、比較演算子、論理 `&&` / `||`、ビット演算 `&` `|` `^` `<<` `>>` `~`、単項 `-` / `!`、関数呼び出し、`print`）
 - セマンティック解析（未定義変数、再定義、型不一致、引数不一致、return 型不一致）
 
 ## 非対応（Phase 1 の明示的な打ち切り）
@@ -36,7 +37,7 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 - ポインタ演算、明示的キャスト
 - 多次元配列、配列へのポインタ（`*[4]int`）、配列の値渡し/戻り値（要素ポインタは可）
 - 参照 / RAII
-- C ヘッダーの未対応構文（`union`・関数ポインタ・`unsigned`/`short`/`long`・可変長配列など）
+- C ヘッダーの未対応構文（`union`・関数ポインタ・`short`/`unsigned short`・可変長配列など）
 - 自己参照構造体の値メンバ（再帰的な構造体はポインタ経由のみ未実装）
 - テンプレート / ジェネリクス
 - モジュール / 名前空間
@@ -129,8 +130,11 @@ zig-out\bin\shrike.exe tests\foreign_handle.sk -o build\fh.ll --clang W:\Compile
   `typedef`（基本型・ポインタ・構造体・enum）、配列フィールド、不透明ハンドル
   （`typedef struct X_T *X;` → `struct X_T {}` と `*X_T`）、関数宣言、
   `#include` されたヘッダーの型定義（quoted include から収集）。
-- 未対応（診断エラー）: `unsigned`/`short`/`long`、`union`、関数ポインタ、
+- 未対応（診断エラー）: `short`/`unsigned short`、`union`、関数ポインタ、
   可変長引数（`...`）。
+- C の型対応（Clang Importer）: `unsigned int`/`unsigned long` → `uint`、
+  `unsigned long long`/`unsigned __int64` → `uint64`、`long long`/`__int64` → `int64`、
+  `long` → `int`（Windows LLP64 前提）、`unsigned char`/`signed char` → `char`。
 - バインディングでは typedef 名は解決済みの型に展開される（Shrike に typedef は無い）。
   不透明ハンドルは `struct X_T {}` + `*X_T` として使う。
 - 解析結果は `shrike-clangimport-v2` + ヘッダー内容の SHA-256 で
@@ -192,6 +196,10 @@ C ヘッダー import キャッシュ、常駐モードまでを自動で検証�
 - `tests/multilevel.sk`: `**int`・`&p` の受け渡し・`**pp = **pp + 1` → 実行結果 `42,43`
 - `tests/strings.sk`: 文字列リテラル・`print(*char)`・C の `const char*` 引数渡し
   → 実行結果 `hello,1,11,1,0`
+- `tests/unsigned.sk`: `uint`/`uint64`/`int64`・符号なし除算/比較・ビット演算
+  → 実行結果 `4000000000,4000000001,1,2000000000,5,4,4,16,2,4294967291,9000000000,1099511627776,-5`
+- `tests/foreign_unsigned.sk`: C の `unsigned int` / `unsigned long long` typedef 取り込みと呼び出し
+  → 実行結果 `5,11,9000000001`
 - `tests/foreign_multilevel.sk`: C の `int **out` 出力引数と `VkHandle *out` 相当の
   ハンドル出力引数呼び出し → 実行結果 `77,0,9`
 - `tests/foreign_enum.sk`: C ヘッダーの enum を取り込み、定数参照と enum 引数/戻り値

@@ -1,0 +1,29 @@
+fn main() -> int {
+  let a: uint = 4000000000;
+  print(a);
+  let b: uint = 1;
+  let c = a + b;
+  print(c);
+  print(a > b);
+  print(a / 2);
+
+  let flags: uint = 0;
+  flags = flags | 4;
+  flags = flags | 1;
+  print(flags);
+  print(flags & 4);
+  flags = flags ^ 1;
+  print(flags);
+  print(flags << 2);
+  print(flags >> 1);
+  print(~flags);
+
+  let big: uint64 = 9000000000;
+  print(big);
+  let one: uint64 = 1;
+  print(one << 40);
+
+  let neg: int64 = -5;
+  print(neg);
+  return 0;
+}

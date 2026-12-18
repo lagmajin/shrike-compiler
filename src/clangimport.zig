@@ -192,11 +192,23 @@ fn convertType(ctx: *Ctx, raw_in: []const u8, depth: usize) !?[]const u8 {
   } else if (ctx.typedefs.get(s)) |td_raw| {
     const converted = try convertType(ctx, td_raw, depth + 1) orelse return null;
     base = converted;
-  } else if (std.mem.eql(u8, s, "int") or std.mem.eql(u8, s, "signed int") or std.mem.eql(u8, s, "signed")) {
+  } else if (std.mem.eql(u8, s, "int") or std.mem.eql(u8, s, "signed int") or
+    std.mem.eql(u8, s, "signed") or std.mem.eql(u8, s, "long"))
+  {
     base = "int";
+  } else if (std.mem.eql(u8, s, "long long") or std.mem.eql(u8, s, "__int64")) {
+    base = "int64";
+  } else if (std.mem.eql(u8, s, "unsigned int") or std.mem.eql(u8, s, "unsigned") or
+    std.mem.eql(u8, s, "unsigned long"))
+  {
+    base = "uint";
+  } else if (std.mem.eql(u8, s, "unsigned long long") or std.mem.eql(u8, s, "unsigned __int64")) {
+    base = "uint64";
   } else if (std.mem.eql(u8, s, "float")) {
     base = "float";
-  } else if (std.mem.eql(u8, s, "char") or std.mem.eql(u8, s, "signed char")) {
+  } else if (std.mem.eql(u8, s, "char") or std.mem.eql(u8, s, "signed char") or
+    std.mem.eql(u8, s, "unsigned char"))
+  {
     base = "char";
   } else if (std.mem.eql(u8, s, "void")) {
     base = "void";

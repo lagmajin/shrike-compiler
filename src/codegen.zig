@@ -68,7 +68,8 @@ const Gen = struct {
     if (t.ptr_depth > 0) return "ptr";
     if (t.kind == .NullPtr) return "ptr";
     switch (t.kind) {
-      .Int => return "i32",
+      .Int, .UInt => return "i32",
+      .Int64, .UInt64 => return "i64",
       .Float => return "float",
       .Double => return "double",
       .Bool => return "i1",
@@ -303,7 +304,7 @@ const Gen = struct {
     switch (e.kind) {
       .int_lit => {
         const s = try std.fmt.allocPrint(self.alloc, "{d}", .{e.ival});
-        return .{ .s = s, .ty = ast.tyInt };
+        return .{ .s = s, .ty = e.resolved_ty orelse ast.tyInt };
       },
       .float_lit => {
         const s = try std.fmt.allocPrint(self.alloc, "{d:.6}", .{e.fval});
@@ -408,6 +409,11 @@ const Gen = struct {
           try self.emit("  {s} = sub {s} 0, {s}\n", .{ t, vt, v.s });
           return .{ .s = t, .ty = v.ty };
         }
+        if (e.op == .bitnot) {
+          const vt = try self.llTy(v.ty);
+          try self.emit("  {s} = xor {s} {s}, -1\n", .{ t, vt, v.s });
+          return .{ .s = t, .ty = v.ty };
+        }
         try self.emit("  {s} = xor i1 {s}, true\n", .{ t, v.s });
         return .{ .s = t, .ty = ast.tyBool };
       },
@@ -433,9 +439,25 @@ const Gen = struct {
               .add => "add",
               .sub => "sub",
               .mul => "mul",
-              .div => "sdiv",
-              else => "srem",
+              .div => if (ast.isUnsignedInt(l.ty)) "udiv" else "sdiv",
+              else => if (ast.isUnsignedInt(l.ty)) "urem" else "srem",
             };
+            const lt = try self.llTy(l.ty);
+            try self.emit("  {s} = {s} {s} {s}, {s}\n", .{ t, ins, lt, l.s, r.s });
+            return .{ .s = t, .ty = l.ty };
+          },
+          .band, .bor, .bxor => {
+            const ins: []const u8 = switch (e.op) {
+              .band => "and",
+              .bor => "or",
+              else => "xor",
+            };
+            const lt = try self.llTy(l.ty);
+            try self.emit("  {s} = {s} {s} {s}, {s}\n", .{ t, ins, lt, l.s, r.s });
+            return .{ .s = t, .ty = l.ty };
+          },
+          .shl, .shr => {
+            const ins: []const u8 = if (e.op == .shl) "shl" else (if (ast.isUnsignedInt(l.ty)) "lshr" else "ashr");
             const lt = try self.llTy(l.ty);
             try self.emit("  {s} = {s} {s} {s}, {s}\n", .{ t, ins, lt, l.s, r.s });
             return .{ .s = t, .ty = l.ty };
@@ -456,14 +478,25 @@ const Gen = struct {
               const pred: []const u8 = if (e.op == .eq) "eq" else "ne";
               try self.emit("  {s} = icmp {s} i1 {s}, {s}\n", .{ t, pred, l.s, r.s });
             } else {
-              const pred: []const u8 = switch (e.op) {
-                .eq => "eq",
-                .ne => "ne",
-                .lt => "slt",
-                .le => "sle",
-                .gt => "sgt",
-                else => "sge",
-              };
+              const unsigned = ast.isUnsignedInt(l.ty);
+              const pred: []const u8 = if (unsigned)
+                switch (e.op) {
+                  .eq => "eq",
+                  .ne => "ne",
+                  .lt => "ult",
+                  .le => "ule",
+                  .gt => "ugt",
+                  else => "uge",
+                }
+              else
+                switch (e.op) {
+                  .eq => "eq",
+                  .ne => "ne",
+                  .lt => "slt",
+                  .le => "sle",
+                  .gt => "sgt",
+                  else => "sge",
+                };
               const lt = try self.llTy(l.ty);
               try self.emit("  {s} = icmp {s} {s} {s}, {s}\n", .{ t, pred, lt, l.s, r.s });
             }
@@ -545,6 +578,15 @@ const Gen = struct {
           } else if (v.ty.kind == .Double) {
             try self.emitGlobal("  {s} = private unnamed_addr constant [6 x i8] c\"%.6f\\0A\\00\"\n", .{gname});
             try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, double {s})\n", .{ self.prefix, id, gname, v.s });
+          } else if (v.ty.kind == .UInt) {
+            try self.emitGlobal("  {s} = private unnamed_addr constant [4 x i8] c\"%u\\0A\\00\"\n", .{gname});
+            try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, i32 {s})\n", .{ self.prefix, id, gname, v.s });
+          } else if (v.ty.kind == .Int64) {
+            try self.emitGlobal("  {s} = private unnamed_addr constant [6 x i8] c\"%lld\\0A\\00\"\n", .{gname});
+            try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, i64 {s})\n", .{ self.prefix, id, gname, v.s });
+          } else if (v.ty.kind == .UInt64) {
+            try self.emitGlobal("  {s} = private unnamed_addr constant [6 x i8] c\"%llu\\0A\\00\"\n", .{gname});
+            try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, i64 {s})\n", .{ self.prefix, id, gname, v.s });
           } else if (v.ty.kind == .Float) {
             const dbl = try self.newTmp();
             try self.emit("  {s} = fpext float {s} to double\n", .{ dbl, v.s });
@@ -656,6 +698,8 @@ const Gen = struct {
         try self.emit("  ret float 0.0\n", .{});
       } else if (f.retTy.kind == .Double) {
         try self.emit("  ret double 0.0\n", .{});
+      } else if (f.retTy.kind == .Int64 or f.retTy.kind == .UInt64) {
+        try self.emit("  ret i64 0\n", .{});
       } else if (f.retTy.kind == .Bool) {
         try self.emit("  ret i1 false\n", .{});
       } else if (f.retTy.kind == .Char) {

@@ -23,7 +23,9 @@ C ヘッダーのポインタ引数・戻り値取り込み（`const` 修飾子�
 固定長配列 `[N]T`・配列リテラル・添字読み書き・`&a[i]`・配列フィールド（C ヘッダー含む）、
 `null` リテラル・`let` 型注釈・ポインタと `null` の比較、`break` / `continue`（ネスト while 対応）、
 `double` 型（`1.5d` リテラル、C の double 相互運用）、複数段ポインタ（`**T`、`int**` 出力引数、
-ハンドル出力引数 `VkHandle*`）、文字列リテラル（`*char`、`print(*char)`、C `const char*` 相互運用）。
+ハンドル出力引数 `VkHandle*`）、文字列リテラル（`*char`、`print(*char)`、C `const char*` 相互運用）、
+符号なし整数型 `uint`/`uint64`・`int64` とビット演算（`&` `|` `^` `<<` `>>` `~`）、
+整数リテラルの型適合、C の `unsigned int`/`unsigned long long`/`long long` 取り込み。
 多次元配列・ポインタ演算・キャスト・RAII はこれから。
 
 ## Phase 3: 高速コンパイル基盤

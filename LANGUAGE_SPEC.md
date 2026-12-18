@@ -12,7 +12,7 @@ enumerator := IDENT ["=" ["-"] INT]
 fndef      := ["extern"] "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] block
 externDecl := "extern" "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] ";"
 param      := IDENT ":" typ
-typ        := ["*"...] ("int" | "float" | "double" | "bool" | "char" | "void") | "[" INT "]" typ   (ポインタは最大7段)
+typ        := ["*"...] ("int" | "uint" | "int64" | "uint64" | "float" | "double" | "bool" | "char" | "void") | "[" INT "]" typ   (ポインタは最大7段)
 block      := "{" stmt* "}"
 stmt       := letStmt | assignStmt | ifStmt | whileStmt | returnStmt | breakStmt | continueStmt | exprStmt
 letStmt    := "let" IDENT [":" typ] "=" expr ";"
@@ -25,11 +25,15 @@ continueStmt := "continue" ";"
 exprStmt   := expr ";"
 expr       := logicalOr
 logicalOr  := logicalAnd ("||" logicalAnd)*
-logicalAnd := comparison ("&&" comparison)*
-comparison := additive (("=="|"!="|"<"|"<="|">"|">=") additive)*
+logicalAnd := bitOr ("&&" bitOr)*
+bitOr      := bitXor ("|" bitXor)*
+bitXor     := bitAnd ("^" bitAnd)*
+bitAnd     := comparison ("&" comparison)*
+comparison := shift (("=="|"!="|"<"|"<="|">"|">=") shift)*
+shift      := additive (("<<"|">>") additive)*
 additive   := multiplicative (("+"|"-") multiplicative)*
 multiplicative := unary (("*"|"/"|"%") unary)*
-unary      := "-" unary | "!" unary | "&" unary | "*" unary | postfix
+unary      := "-" unary | "!" unary | "~" unary | "&" unary | "*" unary | postfix
 postfix    := primary ("(" [expr ("," expr)*] ")" | "." IDENT | "[" expr "]")*
 primary    := INT | FLOAT | DOUBLE | BOOL | CHAR | STRING | "null" | IDENT | IDENT "{" [IDENT ":" expr ("," IDENT ":" expr)*] "}" | "[" [expr ("," expr)*] "]" | "(" expr ")"
 ```
@@ -39,6 +43,9 @@ primary    := INT | FLOAT | DOUBLE | BOOL | CHAR | STRING | "null" | IDENT | IDE
 | 型 | 意味 |
 |---|---|
 | int | 32ビット符号付き整数 |
+| uint | 32ビット符号なし整数 |
+| int64 | 64ビット符号付き整数 |
+| uint64 | 64ビット符号なし整数 |
 | float | 32ビット浮動小数点 |
 | double | 64ビット浮動小数点（リテラルは `1.5d` のように `d`/`D` 接尾辞） |
 | bool | 論理値 |
@@ -52,11 +59,19 @@ primary    := INT | FLOAT | DOUBLE | BOOL | CHAR | STRING | "null" | IDENT | IDE
   エスケープは `\n` `\t` `\r` `\0` `\\` `\'` `\"` に対応。`print(s)` は `*char` を受け付け
   文字列を 1 行で出力する。文字列の連結や添字読み取り用の専用型は未対応（`*s` で先頭文字、
   添字は C 側関数に渡して行う）。
-- `+ - * / %`: 同型同士のみ可。int 同士なら int、float 同士なら float、double 同士なら double。
-  `/` と `%` は int 同士の場合のみ int のまま（int 除算 / 剰余）、float/double 同士なら浮動小数点演算。
-- 比較演算子（`== != < <= > >=`）: 同型（int/int, float/float, double/double, bool/bool のうち
-  `==`/`!=` のみ bool 同士可）のとき bool を返す。
-- 単項 `-`: int / float / double に対して可。結果は元の型。
+- `+ - * / %`: 同型同士のみ可。int/uint は i32、int64/uint64 は i64、float/double は浮動小数点。
+  `/` と `%` は符号なし型では `udiv`/`urem`、符号付き型では `sdiv`/`srem`。
+- ビット演算 `& | ^`: 同型の整数（int/uint/int64/uint64）同士。結果は同じ型。
+  `<<` / `>>`: 両オペランドは同じ整数型。`>>` は符号なしなら論理右シフト、符号付きなら算術右シフト。
+  単項 `~`: 整数型のビット反転。優先順位は C に合わせ、比較の下・`&&` の上に
+  `&` < `^` < `|` を配置（`+ -` > `<< >>` > 比較 > `&` > `^` > `|` > `&&` > `||`）。
+- 整数リテラルは、他方のオペランド・型注釈・引数・戻り値・フィールドの整数型へ暗黙に適合する
+  （例: `let a: uint = 4000000000;`, `flags & 4`, `one_u64 << 40`）。
+  変数同士の暗黙変換は行わない（型が一致しなければ診断エラー）。
+- 比較演算子（`== != < <= > >=`）: 同型同士。符号なし整数は符号なし比較（ult 等）、
+  符号付きは符号付き比較（slt 等）。bool は `==`/`!=` のみ。
+- 単項 `-`: 整数型（int/uint/int64/uint64）/ float / double に対して可。結果は元の型。
+- 単項 `~`: 整数型に対して可。ビット反転、結果は元の型。
 - 単項 `!`: bool に対して可。結果は bool。
 - 代入 `x = e;`: x は宣言済みで、`e` の型は x の型と一致しなければならない。
 - `if` / `while` の条件式は bool 型でなければならない。
@@ -65,7 +80,7 @@ primary    := INT | FLOAT | DOUBLE | BOOL | CHAR | STRING | "null" | IDENT | IDE
 - `return e;`: e の型は関数の戻り値型と一致しなければならない。
   void 関数では `return;` のみ可。
 - 関数呼び出し: 引数の個数と各引数の型が一致しなければならない。
-- `print(e)`: 引数は int / float / double / bool / `*char` のいずれか（1引数のみ）。
+- `print(e)`: 引数は整数型（int/uint/int64/uint64）/ float / double / bool / `*char` のいずれか（1引数のみ）。
 - ポインタ型: `T` へのポインタを `*T`、そのポインタを `**T` と複数段書ける（最大 7 段）。
   LLVM IR ではすべて opaque `ptr`。ポインタの `&`/`*`/`==`/`!=`/`null` 比較/代入が可能。
 - `&x`: 変数 `x` のアドレスをとり `*T` を返す（`&` の対象は変数・フィールド・添字・`*p` のみ）。
@@ -129,7 +144,11 @@ JSON AST を使って解析する（不透明ハンドル `typedef struct X_T* X
   typedef（基本型・ポインタ・構造体・enum）、配列フィールド、不透明ハンドル、
   関数宣言、`#include` 経由の型定義に対応する。typedef 名は解決済みの型に展開され、
   不透明ハンドルは `struct X_T {}` + `*X_T` として参照する。
-- 参照 / 配列へのポインタ / `union` / 関数ポインタ / `unsigned`・`short`・`long` /
+- Clang Importer の整数型対応: `unsigned int`/`unsigned long` → `uint`、
+  `unsigned long long`/`unsigned __int64` → `uint64`、`long long`/`__int64` → `int64`、
+  `long` → `int`（Windows LLP64 前提）、`unsigned char`/`signed char` → `char`。
+  `short`/`unsigned short` は未対応（診断エラー）。
+- 参照 / 配列へのポインタ / `union` / 関数ポインタ / `short`・`unsigned short` /
   可変長引数などは未対応で、ミスコンパイルせず診断エラーで失敗する。
 - ポインタは複数段（`int**`、`VkHandle*` = `**VkHandle_T` 等）に対応する。
 - ヘッダー解析結果は「コンパイラバージョン + ヘッダー内容」の SHA-256 を

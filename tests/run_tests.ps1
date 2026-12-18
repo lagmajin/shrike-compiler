@@ -60,6 +60,7 @@ Invoke-ProgramTest "double" "tests\double.sk" "2.000000`n1`n-2.500000`n0.000000"
 Invoke-ProgramTest "foreign_double" "tests\foreign_double.sk" "7.000000" $fastmathC
 Invoke-ProgramTest "multilevel" "tests\multilevel.sk" "42`n43"
 Invoke-ProgramTest "strings" "tests\strings.sk" "hello`n1`n11`n1`n0" $fastmathC
+Invoke-ProgramTest "unsigned" "tests\unsigned.sk" "4000000000`n4000000001`n1`n2000000000`n5`n4`n4`n16`n2`n4294967291`n9000000000`n1099511627776`n-5"
 Invoke-ProgramTest "ops" "tests\ops.sk" "1`n1`n0`n1"
 Invoke-ProgramTest "arrays" "tests\arrays.sk" "10`n30`n5`n99`n11`n145"
 Invoke-ProgramTest "foreign_arrays" "tests\foreign_arrays.sk" "10`n20`n28" $fastmathC
@@ -189,9 +190,33 @@ if ($LASTEXITCODE -eq 0) {
   Fail "foreign multilevel pointer link/run" "compile failed"
 }
 
+# Unsigned C types via Clang importer (uint32_t / size_t style typedefs)
+$btxt = (& $shrike import "tests\cpp_dep\bits.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
+if ($btxt -match [regex]::Escape("extern fn fm_flags_or(a: uint, b: uint) -> uint;") -and
+    $btxt -match [regex]::Escape("extern fn fm_size_add(a: uint64, b: uint64) -> uint64;")) {
+  Pass "clang-import unsigned typedefs"
+} else {
+  Fail "clang-import unsigned typedefs" "out=$btxt"
+}
+$ull = Join-Path $build "foreign_unsigned.ll"
+$uexe = Join-Path $build "foreign_unsigned.exe"
+$bitsC = Join-Path $root "tests\cpp_dep\bits.c"
+& $shrike "tests\foreign_unsigned.sk" -o $ull --cache $clangCache --clang $zig 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  & $zig cc $ull $bitsC -o $uexe 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $actual = (@(& $uexe) -join "`n").Trim()
+    if ($actual -eq "5`n11`n9000000001") { Pass "foreign unsigned link/run" } else { Fail "foreign unsigned link/run" "actual=[$actual]" }
+  } else {
+    Fail "foreign unsigned link/run" "link failed"
+  }
+} else {
+  Fail "foreign unsigned link/run" "compile failed"
+}
+
 # Unsupported C type must be diagnosed, not miscompiled
-$badErr = (& $shrike import "tests\cpp_dep\bad_unsigned.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
-if ($LASTEXITCODE -ne 0 -and $badErr -match "unsigned") {
+$badErr = (& $shrike import "tests\cpp_dep\bad_union.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0 -and $badErr -match "union") {
   Pass "clang-import unsupported type diagnostic"
 } else {
   Fail "clang-import unsupported type diagnostic" "exit=$LASTEXITCODE out=$badErr"

@@ -308,6 +308,12 @@ pub const Parser = struct {
     var base: ast.Ty = undefined;
     if (std.mem.eql(u8, t, "int")) {
       base = ast.tyInt;
+    } else if (std.mem.eql(u8, t, "uint")) {
+      base = ast.tyUInt;
+    } else if (std.mem.eql(u8, t, "int64")) {
+      base = ast.tyInt64;
+    } else if (std.mem.eql(u8, t, "uint64")) {
+      base = ast.tyUInt64;
     } else if (std.mem.eql(u8, t, "float")) {
       base = ast.tyFloat;
     } else if (std.mem.eql(u8, t, "double")) {
@@ -460,17 +466,59 @@ pub const Parser = struct {
   }
 
   fn parseLogicalAnd(self: *Parser) ParseErr!*ast.Expr {
-    var lhs = try self.parseComparison();
+    var lhs = try self.parseBitOr();
     while (self.eatKind(.amp_amp)) {
-      const rhs = try self.parseComparison();
+      const rhs = try self.parseBitOr();
       const n = try self.mkExpr(.{ .kind = .binary, .op = .and_, .lhs = lhs, .rhs = rhs });
       lhs = n;
     }
     return lhs;
   }
 
-  fn parseComparison(self: *Parser) ParseErr!*ast.Expr {
+  fn parseBitOr(self: *Parser) ParseErr!*ast.Expr {
+    var lhs = try self.parseBitXor();
+    while (self.eatKind(.pipe)) {
+      const rhs = try self.parseBitXor();
+      const n = try self.mkExpr(.{ .kind = .binary, .op = .bor, .lhs = lhs, .rhs = rhs });
+      lhs = n;
+    }
+    return lhs;
+  }
+
+  fn parseBitXor(self: *Parser) ParseErr!*ast.Expr {
+    var lhs = try self.parseBitAnd();
+    while (self.eatKind(.caret)) {
+      const rhs = try self.parseBitAnd();
+      const n = try self.mkExpr(.{ .kind = .binary, .op = .bxor, .lhs = lhs, .rhs = rhs });
+      lhs = n;
+    }
+    return lhs;
+  }
+
+  fn parseBitAnd(self: *Parser) ParseErr!*ast.Expr {
+    var lhs = try self.parseComparison();
+    while (self.eatKind(.amp)) {
+      const rhs = try self.parseComparison();
+      const n = try self.mkExpr(.{ .kind = .binary, .op = .band, .lhs = lhs, .rhs = rhs });
+      lhs = n;
+    }
+    return lhs;
+  }
+
+  fn parseShift(self: *Parser) ParseErr!*ast.Expr {
     var lhs = try self.parseAdditive();
+    while (self.checkKind(.shl) or self.checkKind(.shr)) {
+      const op: ast.Op = if (self.checkKind(.shl)) .shl else .shr;
+      _ = self.advance();
+      const rhs = try self.parseAdditive();
+      const n = try self.mkExpr(.{ .kind = .binary, .op = op, .lhs = lhs, .rhs = rhs });
+      lhs = n;
+    }
+    return lhs;
+  }
+
+  fn parseComparison(self: *Parser) ParseErr!*ast.Expr {
+    var lhs = try self.parseShift();
     while (true) {
       const k = self.peek().kind;
       if (k != .eq_eq and k != .ne and k != .lt and k != .le and k != .gt and k != .ge) break;
@@ -486,7 +534,7 @@ pub const Parser = struct {
         };
       };
       _ = self.advance();
-      const rhs = try self.parseAdditive();
+      const rhs = try self.parseShift();
       const n = try self.mkExpr(.{ .kind = .binary, .op = op, .lhs = lhs, .rhs = rhs });
       lhs = n;
     }
@@ -535,6 +583,12 @@ pub const Parser = struct {
       _ = self.advance();
       const operand = try self.parseUnary();
       const n = try self.mkExpr(.{ .kind = .unary, .op = .not, .operand = operand });
+      return n;
+    }
+    if (self.checkKind(.tilde)) {
+      _ = self.advance();
+      const operand = try self.parseUnary();
+      const n = try self.mkExpr(.{ .kind = .unary, .op = .bitnot, .operand = operand });
       return n;
     }
     if (self.checkKind(.amp)) {

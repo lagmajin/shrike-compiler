@@ -1,0 +1,12 @@
+import "cpp_dep/bits.h";
+
+fn main() -> int {
+  let a: uint = 4;
+  let b: uint = 1;
+  let c = fm_flags_or(a, b);
+  print(c);
+  print(fm_flags_or(8, 3));
+  let s: uint64 = 9000000000;
+  print(fm_size_add(s, 1));
+  return 0;
+}
