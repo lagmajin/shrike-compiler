@@ -71,6 +71,7 @@ Invoke-ProgramTest "enums" "tests\enums.sk" "2`n0`n5`n6`n-3`n5`n6"
 Invoke-ProgramTest "null" "tests\null.sk" "0`n1`n42`n1`n0`n7`n1`n1"
 Invoke-ProgramTest "loop_control" "tests\loop_control.sk" "12`n6`n6"
 Invoke-ProgramTest "pointers" "tests\pointers.sk" "42`n43"
+Invoke-ProgramTest "ptr_arith" "tests\ptr_arith.sk" "10`n30`n20`n40`n10`n40"
 Invoke-ProgramTest "structs" "tests\structs.sk" "10`n32`n20`n20`n8`n28`n20`n3`n7`n15`n3"
 Invoke-ProgramTest "use_foreign_import" "tests\use_foreign_import.sk" "42`n42" $fastmathC
 Invoke-ProgramTest "foreign_ptr" "tests\foreign_ptr.sk" "42`n42" $fastmathC

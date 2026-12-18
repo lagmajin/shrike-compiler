@@ -195,6 +195,14 @@ const Analyzer = struct {
         } else if (ast.isInteger(lt) and lt.kind != .Int and isIntLiteralExpr(e.rhs.?)) {
           if (coerceIntLiteral(e.rhs.?, lt)) rt = lt;
         }
+        // Pointer arithmetic: ptr +/- int, and int + ptr. Result keeps the pointer type.
+        if (e.op == .add) {
+          if (lt.ptr_depth > 0 and ast.isInteger(rt)) return lt;
+          if (rt.ptr_depth > 0 and ast.isInteger(lt)) return rt;
+        }
+        if (e.op == .sub and lt.ptr_depth > 0 and ast.isInteger(rt)) {
+          return lt;
+        }
         switch (e.op) {
           .add, .sub, .mul, .div, .mod => {
             if (!lt.eql(rt) or !isNumericScalar(lt)) {

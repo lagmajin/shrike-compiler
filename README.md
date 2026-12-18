@@ -37,10 +37,10 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 
 ## 非対応（Phase 1 の明示的な打ち切り）
 
-- ポインタ演算、構造体型をキャスト先に書くこと（`(Point*)p` 等。プリミティブ/ポインタ型のキャストのみ）
+- 構造体型をキャスト先に書くこと（`(Point*)p` 等。プリミティブ/ポインタ型のキャストのみ）
 - 多次元配列、配列へのポインタ（`*[4]int`）、配列の値渡し/戻り値（要素ポインタは可）
 - 参照 / RAII
-- C ヘッダーの未対応構文（`union`・関数ポインタ・`short`/`unsigned short`・可変長配列など）
+- C ヘッダーの未対応構文（`union`・関数ポインタ・可変長配列など）
 - 自己参照構造体の値メンバ（再帰的な構造体はポインタ経由のみ未実装）
 - テンプレート / ジェネリクス
 - モジュール / 名前空間
@@ -246,10 +246,10 @@ zig-out\bin\shrike.exe tests\foreign_handle.sk -o build\fh.ll --clang W:\Compile
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1
 ```
 
-実行・リンク・出力比較（22プログラム）、診断（6件）、関数単位差分コンパイル（4ケース）、
+実行・リンク・出力比較（23プログラム）、診断（6件）、関数単位差分コンパイル（4ケース）、
 C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依存無効化・stdint 到達性）、
 `shrike build` による vcpkg 風 C API ライブラリ・C++ ブリッジ・共有 DLL のビルド/実行、
-常駐モードまでを自動で検証する（計 49 チェック）。
+常駐モードまでを自動で検証する（計 50 チェック）。
 
 個別テスト:
 
@@ -290,6 +290,8 @@ C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依�
   → 実行結果 `5,-1,5,0,-1`
 - `tests/bad_enum.sk`: 未知の enumerator を診断
 - `tests/pointers.sk`: `&x` / `*p` / `*p = e` / ポインタ引数 → 実行結果 `42,43`
+- `tests/ptr_arith.sk`: `p + n` / `p - n` / `n + p` のポインタ演算（GEP、要素型でスケール）
+  → 実行結果 `10,30,20,40,10,40`
 - `tests/foreign_ptr.sk`: `import` 経由で C 関数に `*int` を渡す → `42,42`
 - `tests/structs.sk`: 構造体リテラル・フィールド操作・構造体ポインタ・ネスト・値渡し/戻り
   → 実行結果 `10,32,20,20,8,28,20,3,7,15,3`

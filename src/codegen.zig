@@ -532,6 +532,35 @@ const Gen = struct {
         const t = try self.newTmp();
         switch (e.op) {
           .add, .sub, .mul, .div, .mod => {
+            const lptr = l.ty.ptr_depth > 0;
+            const rptr = r.ty.ptr_depth > 0;
+            if ((e.op == .add or e.op == .sub) and (lptr or rptr)) {
+              const pv: Val = if (lptr) l else r;
+              const iv: Val = if (lptr) r else l;
+              const ptr_ty = pv.ty;
+              const elem0 = ast.elemTy(ptr_ty) orelse ast.tyChar;
+              var et = try self.llTy(elem0);
+              if (std.mem.eql(u8, et, "void")) et = "i8";
+              var idx64: []const u8 = undefined;
+              if (iv.ty.kind == .Int64 or iv.ty.kind == .UInt64) {
+                idx64 = iv.s;
+              } else {
+                const ext = try self.newTmp();
+                const extop: []const u8 = if (isSignedIntKind(iv.ty)) "sext" else "zext";
+                const ivt = try self.llTy(iv.ty);
+                try self.emit("  {s} = {s} {s} {s} to i64\n", .{ ext, extop, ivt, iv.s });
+                idx64 = ext;
+              }
+              var gep_idx = idx64;
+              if (e.op == .sub) {
+                const neg = try self.newTmp();
+                try self.emit("  {s} = sub i64 0, {s}\n", .{ neg, idx64 });
+                gep_idx = neg;
+              }
+              const q = try self.newTmp();
+              try self.emit("  {s} = getelementptr {s}, ptr {s}, i64 {s}\n", .{ q, et, pv.s, gep_idx });
+              return .{ .s = q, .ty = ptr_ty };
+            }
             if (l.ty.ptr_depth == 0 and (l.ty.kind == .Float or l.ty.kind == .Double)) {
               const fp: []const u8 = if (l.ty.kind == .Double) "double" else "float";
               const ins: []const u8 = switch (e.op) {
