@@ -395,13 +395,22 @@ const Gen = struct {
   fn emitIndexAddr(self: *Gen, ix: *ast.Expr) anyerror![]const u8 {
     const base = ix.operand.?;
     const bty = base.resolved_ty orelse ast.tyInt;
-    if (bty.kind != .Array) return "null";
-    const elem = bty.elemOf().?;
-    const base_ptr = try self.baseAddr(base);
+    const is_array = bty.kind == .Array;
+    const is_ptr = bty.ptr_depth > 0 and !(bty.kind == .Void and bty.ptr_depth == 1);
+    if (!is_array and !is_ptr) return "null";
+    const elem = if (is_array) (bty.elemOf() orelse ast.tyInt) else (ast.elemTy(bty) orelse ast.tyInt);
+    var base_ptr: []const u8 = undefined;
+    if (is_array) {
+      base_ptr = try self.baseAddr(base);
+    } else {
+      const pv = try self.emitExpr(base);
+      base_ptr = pv.s;
+    }
     const idxv = try self.emitExpr(ix.rhs.?);
     const et = try self.llTy(elem);
+    const it = try self.llTy(idxv.ty);
     const t = try self.newTmp();
-    try self.emit("  {s} = getelementptr {s}, ptr {s}, i32 {s}\n", .{ t, et, base_ptr, idxv.s });
+    try self.emit("  {s} = getelementptr {s}, ptr {s}, {s} {s}\n", .{ t, et, base_ptr, it, idxv.s });
     return t;
   }
 

@@ -20,7 +20,7 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
   外側と同名でも shadowing 可。ブロック終了後は内側の束縛は見えなくなり診断エラー。
   `for (let i = ...)` の束縛はループに閉じる）
 - 関数（パラメータと戻り値型 `->`）、外部 C 関数の `extern fn` 宣言
-- ポインタ型（`*int`〜`**int` などの複数レベル、最大 7 段）、`&x` / `*p`、`*p = e`・`**pp = e` 代入、`void**` やハンドル出力引数
+- ポインタ型（`*int`〜`**int` などの複数レベル、最大 7 段）、`&x` / `*p`、`*p = e`・`**pp = e` 代入、`p[i]` 添字、`void**` やハンドル出力引数
 - `null` リテラルと `let` の型注釈（`let p: *int = null;`、`p == null` / `p != null` 比較）
 - `struct` 宣言、構造体リテラル `Point { x: 1, y: 2 }`、フィールド参照/代入（`p.x` / `p.x = e`）、
   構造体ポインタの自動デリファレンス（`q.x`）、値渡し・戻り値、ネストした構造体
@@ -251,10 +251,10 @@ zig-out\bin\shrike.exe tests\foreign_handle.sk -o build\fh.ll --clang W:\Compile
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1
 ```
 
-実行・リンク・出力比較（25プログラム）、診断（7件）、関数単位差分コンパイル（4ケース）、
+実行・リンク・出力比較（26プログラム）、診断（7件）、関数単位差分コンパイル（4ケース）、
 C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依存無効化・stdint 到達性）、
 `shrike build` による vcpkg 風 C API ライブラリ・C++ ブリッジ・共有 DLL のビルド/実行、
-常駐モードまでを自動で検証する（計 54 チェック）。
+常駐モードまでを自動で検証する（計 55 チェック）。
 
 個別テスト:
 
@@ -302,6 +302,8 @@ C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依�
 - `tests/pointers.sk`: `&x` / `*p` / `*p = e` / ポインタ引数 → 実行結果 `42,43`
 - `tests/ptr_arith.sk`: `p + n` / `p - n` / `n + p` のポインタ演算（GEP、要素型でスケール）
   → 実行結果 `10,30,20,40,10,40`
+- `tests/ptr_index.sk`: `*int` / `*char` への添字アクセス `p[i]`（GEP、読み書き・`&p[i]`）
+  → 実行結果 `10,30,20,99`
 - `tests/foreign_ptr.sk`: `import` 経由で C 関数に `*int` を渡す → `42,42`
 - `tests/structs.sk`: 構造体リテラル・フィールド操作・構造体ポインタ・ネスト・値渡し/戻り
   → 実行結果 `10,32,20,20,8,28,20,3,7,15,3`

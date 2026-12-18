@@ -141,7 +141,8 @@ header.h
   キャスト型とオペランドは関数キャッシュのシリアライズに含まれる。
 - 配列リテラルは `insertvalue [N x T] undef, ...` の連鎖、添字アクセスは
   `getelementptr T, ptr <base>, i32 <idx>` + `load/store` で実現する。
-  `&a[i]` は同じ GEP の結果をポインタ値として返す。
+  `&a[i]` は同じ GEP の結果をポインタ値として返す。`*T` ポインタへの添字 `p[i]` も
+  `getelementptr elem, ptr p, idx` で実現し、ポインタ演算と組み合わせて C バッファを走査できる。
 - 文字列リテラルは関数ごとに `@.str_<prefix>_<id>` のグローバル定数
   (`[N x i8]`, NUL 終端, 非表示文字は `\XX` エスケープ) を出力し、opaque `ptr` として扱う。
   文字列内容は関数キャッシュのシリアライズに含まれる。`print(*char)` は `printf("%s\n")`。

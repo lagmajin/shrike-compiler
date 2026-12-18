@@ -74,6 +74,7 @@ Invoke-ProgramTest "for_loops" "tests\for_loops.sk" "15`n8`n3`n4"
 Invoke-ProgramTest "block_scope" "tests\block_scope.sk" "1`n2`n1`n1`n2`n0`n1`n2`n99`n5"
 Invoke-ProgramTest "pointers" "tests\pointers.sk" "42`n43"
 Invoke-ProgramTest "ptr_arith" "tests\ptr_arith.sk" "10`n30`n20`n40`n10`n40"
+Invoke-ProgramTest "ptr_index" "tests\ptr_index.sk" "10`n30`n20`n99"
 Invoke-ProgramTest "structs" "tests\structs.sk" "10`n32`n20`n20`n8`n28`n20`n3`n7`n15`n3"
 Invoke-ProgramTest "use_foreign_import" "tests\use_foreign_import.sk" "42`n42" $fastmathC
 Invoke-ProgramTest "foreign_ptr" "tests\foreign_ptr.sk" "42`n42" $fastmathC

@@ -370,13 +370,15 @@ const Analyzer = struct {
       },
       .index => {
         const bt = try self.checkExpr(e.operand.?);
-        const et = bt.elemOf() orelse {
+        const et = if (bt.kind == .Array) bt.elemOf() else if (bt.ptr_depth > 0 and
+          !(bt.kind == .Void and bt.ptr_depth == 1)) ast.elemTy(bt) else null;
+        const et2 = et orelse {
           self.err("indexing a non-array value");
           return ast.tyInt;
         };
         const it = try self.checkExpr(e.rhs.?);
         if (it.kind != .Int) self.err("array index must be int");
-        return et;
+        return et2;
       },
       .cast => {
         const target = e.cast_ty orelse ast.tyInt;
