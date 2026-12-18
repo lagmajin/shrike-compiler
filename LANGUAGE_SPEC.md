@@ -15,7 +15,7 @@ param      := IDENT ":" typ
 typ        := ["*"] ("int" | "float" | "bool" | "char" | "void") | "[" INT "]" typ
 block      := "{" stmt* "}"
 stmt       := letStmt | assignStmt | ifStmt | whileStmt | returnStmt | exprStmt
-letStmt    := "let" IDENT "=" expr ";"
+letStmt    := "let" IDENT [":" typ] "=" expr ";"
 assignStmt := (IDENT | "*" unary | postfix) "=" expr ";"
 ifStmt     := "if" "(" expr ")" block ["else" block]
 whileStmt  := "while" "(" expr ")" block
@@ -29,7 +29,7 @@ additive   := multiplicative (("+"|"-") multiplicative)*
 multiplicative := unary (("*"|"/"|"%") unary)*
 unary      := "-" unary | "!" unary | "&" unary | "*" unary | postfix
 postfix    := primary ("(" [expr ("," expr)*] ")" | "." IDENT | "[" expr "]")*
-primary    := INT | FLOAT | BOOL | CHAR | IDENT | IDENT "{" [IDENT ":" expr ("," IDENT ":" expr)*] "}" | "[" [expr ("," expr)*] "]" | "(" expr ")"
+primary    := INT | FLOAT | BOOL | CHAR | "null" | IDENT | IDENT "{" [IDENT ":" expr ("," IDENT ":" expr)*] "}" | "[" [expr ("," expr)*] "]" | "(" expr ")"
 ```
 
 ## 型
@@ -80,6 +80,11 @@ primary    := INT | FLOAT | BOOL | CHAR | IDENT | IDENT "{" [IDENT ":" expr (","
 - `a[i]`: `a` は配列型、`i` は int。要素型を返す。非配列への添字付けは診断エラー。
 - `a[i] = e`: 要素型と e の型が一致必須。`&a[i]` で要素ポインタ（`*T`）を得られる。
 - 配列同士の比較（`==`/`!=`）は不可。
+- `let x: T = e;` の型注釈は任意。注釈がある場合 `e` の型は `T` と代入互換でなければならない
+  （`null` は任意のポインタ型へ代入可）。
+- `null` はポインタのヌル値。ポインタ型との `==` / `!=` 比較、ポインタ型への代入・
+  引数渡し・構造体フィールド初期化・return に使える。`null` のデリファレンスや
+  添字付けは不可。
 
 ## エラー
 

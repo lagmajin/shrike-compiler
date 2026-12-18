@@ -19,6 +19,8 @@ tests/
   ops.sk           -- 論理演算・char リテラルサンプル
   arrays.sk        -- 配列リテラル・添字・&a[i] サンプル
   foreign_arrays.sk -- C 構造体の配列フィールド取り込みサンプル
+  null.sk          -- null・let 型注釈・再帰構造体ポインタサンプル
+  bad_null.sk      -- 型注釈ミスの診断サンプル
   enums.sk         -- enum 宣言と Name.Member 参照サンプル
   bad_enum.sk      -- 未知 enumerator の診断サンプル
   foreign_enum.sk  -- C ヘッダー enum の取り込みサンプル
@@ -93,6 +95,13 @@ header.h
   `Expr.enum_value` に整数値を記録、codegen は i32 定数として出力する
   （列挙型の値は int 型・C enum と同じ ABI）。enum 定義は構造体定義と同様に
   シリアライズしてキャッシュキーに含める。
+- `null` は専用の型 `TyKind.NullPtr` を持ち、sema の `typesAssignable(dst, src)` で
+  ポインタ型への代入・引数・return・構造体フィールド初期化を許可する。
+  codegen では LLVM の `null` 定数として出力する。
+- `let` の型注釈（`let p: *int = null;`）は `Stmt.ty` に保持し、sema が注釈型と
+  初期化式の代入互換を検査して変数型として採用する。
+- 関数キャッシュのシリアライズは `let` の型注釈と target 付き代入
+  （`*p = e` / `p.x = e` / `a[i] = e`）の左辺式も含める（変更検知漏れ防止）。
 - ポインタ操作: `&x` は変数の alloca をそのままポインタ値として返し、
   `*p` は `load`、`*p = e` は `store` に変換する。
 - 変数スコープは Phase 1 では関数単位のフラットスコープとし、宣言順に可視。
@@ -142,7 +151,7 @@ header.h
 - C インポートは C ABI の基本型宣言 + 単一レベルポインタ + `struct`/`enum`/`typedef` のみ。
   クラス・テンプレート・COM・複数レベルポインタ・union・関数ポインタ・
   可変長配列・double は未対応。
-- ポインタ演算、`null` リテラル、明示的キャスト、多次元配列、配列の値渡し/戻り値、
+- ポインタ演算、明示的キャスト、多次元配列、配列の値渡し/戻り値、
   RAII は未実装（Phase 2 の残り）。
 - 構造体の関数キャッシュキーには全構造体定義のシリアライズを含める
   （レイアウト変更時に呼び出し側の IR も無効化するため）。

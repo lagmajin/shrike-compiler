@@ -17,6 +17,7 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 - 変数（`let` による宣言と代入）
 - 関数（パラメータと戻り値型 `->`）、外部 C 関数の `extern fn` 宣言
 - 単一レベルのポインタ型（`*int` など）、`&x` / `*p`、`*p = e` 代入
+- `null` リテラルと `let` の型注釈（`let p: *int = null;`、`p == null` / `p != null` 比較）
 - `struct` 宣言、構造体リテラル `Point { x: 1, y: 2 }`、フィールド参照/代入（`p.x` / `p.x = e`）、
   構造体ポインタの自動デリファレンス（`q.x`）、値渡し・戻り値、ネストした構造体
 - `enum` 宣言（`enum Color { Red, Green, Blue }`）と `Color.Red` 参照（値は int 型）
@@ -30,7 +31,7 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 
 ## 非対応（Phase 1 の明示的な打ち切り）
 
-- 複数レベルのポインタ（`**int`）、ポインタ演算、`null` リテラル、明示的キャスト
+- 複数レベルのポインタ（`**int`）、ポインタ演算、明示的キャスト
 - 多次元配列、配列へのポインタ（`*[4]int`）、配列の値渡し/戻り値（要素ポインタは可）
 - 参照 / RAII
 - C ヘッダーの未対応構文（`union`・関数ポインタ・`double`・可変長配列など）
@@ -149,6 +150,9 @@ C ヘッダー import キャッシュ、常駐モードまでを自動で検証�
 - `tests/arrays.sk`: 配列リテラル・添字読み書き・`&a[i]`・ループ集計 → 実行結果 `10,30,5,99,11,145`
 - `tests/foreign_arrays.sk`: C ヘッダーの配列フィールド構造体と `fm_arr_sum` → `10,20,28`
 - `tests/enums.sk`: enum 宣言・明示値・負値・`Color.Red` 参照 → 実行結果 `2,0,5,6,-3,5,6`
+- `tests/null.sk`: `null` 代入・`p == null` 比較・再帰構造体のポインタメンバ・`let` 型注釈
+  → 実行結果 `0,1,42,1,0,7,1,1`
+- `tests/bad_null.sk`: ポインタ型注釈への int 代入を診断
 - `tests/foreign_enum.sk`: C ヘッダーの enum を取り込み、定数参照と enum 引数/戻り値
   → 実行結果 `5,-1,5,0,-1`
 - `tests/bad_enum.sk`: 未知の enumerator を診断

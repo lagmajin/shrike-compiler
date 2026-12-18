@@ -35,6 +35,13 @@ fn validateType(t: ast.Ty, structs: *const std.StringHashMap(StructInfo), errors
   }
 }
 
+pub fn typesAssignable(dst: ast.Ty, src: ast.Ty) bool {
+  if (dst.eql(src)) return true;
+  if (src.kind == .NullPtr and ast.isPtr(dst)) return true;
+  if (dst.kind == .NullPtr and src.kind == .NullPtr) return true;
+  return false;
+}
+
 const Analyzer = struct {
   alloc: std.mem.Allocator,
   sigs: *const std.StringHashMap(FuncSig),
@@ -60,6 +67,7 @@ const Analyzer = struct {
       .float_lit => return ast.tyFloat,
       .bool_lit => return ast.tyBool,
       .char_lit => return ast.tyChar,
+      .null_lit => return .{ .kind = .NullPtr },
       .ident => {
         if (self.vars.get(e.text)) |t| return t;
         self.err("undefined variable");
@@ -115,9 +123,11 @@ const Analyzer = struct {
             return lt;
           },
           .eq, .ne => {
-            if (!lt.eql(rt)) {
+            const null_cmp = (lt.kind == .NullPtr and (ast.isPtr(rt) or rt.kind == .NullPtr)) or
+              (rt.kind == .NullPtr and (ast.isPtr(lt) or lt.kind == .NullPtr));
+            if (!lt.eql(rt) and !null_cmp) {
               self.err("comparison operands must have the same type");
-            } else if (lt.kind == .Struct or lt.kind == .Array) {
+            } else if (lt.kind == .Struct or lt.kind == .Array or rt.kind == .Struct or rt.kind == .Array) {
               self.err("cannot compare aggregate values");
             }
             return ast.tyBool;
@@ -159,7 +169,7 @@ const Analyzer = struct {
         }
         for (e.args.items, 0..) |a, i| {
           const at = try self.checkExpr(a);
-          if (!at.eql(sig.params[i])) self.err("argument type mismatch in function call");
+          if (!typesAssignable(sig.params[i], at)) self.err("argument type mismatch in function call");
         }
         return sig.retTy;
       },
@@ -179,7 +189,7 @@ const Analyzer = struct {
           }
           if (found) |fv| {
             const vt = try self.checkExpr(fv);
-            if (!vt.eql(f.ty)) self.err("struct literal field type mismatch");
+            if (!typesAssignable(f.ty, vt)) self.err("struct literal field type mismatch");
           } else {
             self.err("missing field in struct literal");
           }
@@ -262,15 +272,20 @@ const Analyzer = struct {
   fn checkStmt(self: *Analyzer, s: *ast.Stmt) anyerror!void {
     switch (s.kind) {
       .let => {
-        const t = try self.checkExpr(s.value.?);
+        const vt = try self.checkExpr(s.value.?);
+        var var_ty = vt;
+        if (s.ty) |ann| {
+          if (!typesAssignable(ann, vt)) self.err("let type mismatch");
+          var_ty = ann;
+        }
         if (self.vars.contains(s.name)) self.err("redefinition of variable");
-        try self.vars.put(s.name, t);
+        try self.vars.put(s.name, var_ty);
       },
       .assign => {
         if (s.target) |tgt| {
           const vt = try self.checkExpr(tgt);
           const t = try self.checkExpr(s.value.?);
-          if (!t.eql(vt)) self.err("assignment type mismatch");
+          if (!typesAssignable(vt, t)) self.err("assignment type mismatch");
           return;
         }
         const vt = self.vars.get(s.name) orelse {
@@ -278,7 +293,7 @@ const Analyzer = struct {
           return;
         };
         const t = try self.checkExpr(s.value.?);
-        if (!t.eql(vt)) self.err("assignment type mismatch");
+        if (!typesAssignable(vt, t)) self.err("assignment type mismatch");
       },
       .if_ => {
         const ct = try self.checkExpr(s.cond.?);
@@ -296,7 +311,7 @@ const Analyzer = struct {
           const t = try self.checkExpr(v);
           if (self.curFn.retTy.kind == .Void) {
             self.err("void function cannot return a value");
-          } else if (!t.eql(self.curFn.retTy)) {
+          } else if (!typesAssignable(self.curFn.retTy, t)) {
             self.err("return type mismatch");
           }
         } else {

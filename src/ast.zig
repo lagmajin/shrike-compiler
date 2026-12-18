@@ -1,6 +1,6 @@
 const std = @import("std");
 
-pub const TyKind = enum { Int, Float, Bool, Char, Void, PtrInt, PtrFloat, PtrBool, PtrChar, PtrVoid, Struct, PtrStruct, Array };
+pub const TyKind = enum { Int, Float, Bool, Char, Void, NullPtr, PtrInt, PtrFloat, PtrBool, PtrChar, PtrVoid, Struct, PtrStruct, Array };
 
 pub const Ty = struct {
   kind: TyKind,
@@ -75,7 +75,7 @@ pub fn tyName(alloc: std.mem.Allocator, t: Ty) ![]const u8 {
 
 pub const Op = enum { add, sub, mul, div, mod, eq, ne, lt, le, gt, ge, neg, not, and_, or_, addr, deref };
 
-pub const ExprKind = enum { int_lit, float_lit, bool_lit, char_lit, ident, unary, binary, call, struct_lit, field_access, array_lit, index };
+pub const ExprKind = enum { int_lit, float_lit, bool_lit, char_lit, null_lit, ident, unary, binary, call, struct_lit, field_access, array_lit, index };
 
 pub const Expr = struct {
   kind: ExprKind,
@@ -101,6 +101,7 @@ pub const Stmt = struct {
   value: ?*Expr = null,
   cond: ?*Expr = null,
   target: ?*Expr = null,
+  ty: ?Ty = null,
   then: std.ArrayList(*Stmt) = undefined,
   else_body: ?std.ArrayList(*Stmt) = null,
 };

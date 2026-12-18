@@ -335,13 +335,20 @@ pub const Parser = struct {
         return;
       }
       const name = self.advance().text;
+      var type_ann: ?ast.Ty = null;
+      if (self.eatKind(.colon)) {
+        type_ann = self.parseType() orelse {
+          self.err("expected type annotation in let");
+          return;
+        };
+      }
       if (!self.eatKind(.assign)) {
         self.err("expected '=' in let");
         return;
       }
       const value = try self.parseExpr();
       if (!self.eatKind(.semicolon)) self.err("expected ';'");
-      const s = try self.mkStmt(.{ .kind = .let, .name = name, .value = value });
+      const s = try self.mkStmt(.{ .kind = .let, .name = name, .value = value, .ty = type_ann });
       try stmts.append(s);
       return;
     }
@@ -607,6 +614,9 @@ pub const Parser = struct {
         }
         if (std.mem.eql(u8, t.text, "false")) {
           return try self.mkExpr(.{ .kind = .bool_lit, .bval = false });
+        }
+        if (std.mem.eql(u8, t.text, "null")) {
+          return try self.mkExpr(.{ .kind = .null_lit });
         }
         if (self.checkKind(.lbrace)) {
           _ = self.advance();

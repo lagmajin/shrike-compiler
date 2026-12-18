@@ -40,7 +40,7 @@ const Gen = struct {
       .Bool => return "i1",
       .Char => return "i8",
       .Void => return "void",
-      .PtrInt, .PtrFloat, .PtrBool, .PtrChar, .PtrVoid, .PtrStruct => return "ptr",
+      .PtrInt, .PtrFloat, .PtrBool, .PtrChar, .PtrVoid, .PtrStruct, .NullPtr => return "ptr",
       .Array => {
         const et = t.elemOf().?;
         const es = try self.llTy(et);
@@ -265,6 +265,9 @@ const Gen = struct {
       .char_lit => {
         const s = try std.fmt.allocPrint(self.alloc, "{d}", .{e.ival});
         return .{ .s = s, .ty = ast.tyChar };
+      },
+      .null_lit => {
+        return .{ .s = "null", .ty = .{ .kind = .NullPtr } };
       },
       .ident => {
         const vi = self.vars.get(e.text) orelse return .{ .s = "0", .ty = ast.tyInt };

@@ -8,6 +8,7 @@ fn writeExpr(alloc: std.mem.Allocator, e: *const ast.Expr, out: *std.ArrayList(u
     .float_lit => try w.print("f{x};", .{@as(u64, @bitCast(e.fval))}),
     .bool_lit => try w.print("b{d};", .{@as(u8, if (e.bval) 1 else 0)}),
     .char_lit => try w.print("c{d};", .{e.ival}),
+    .null_lit => try out.appendSlice("null;"),
     .ident => try w.print("id({s});", .{e.text}),
     .unary => {
       try w.print("un({s},", .{@tagName(e.op)});
@@ -65,12 +66,20 @@ fn writeStmt(alloc: std.mem.Allocator, s: *const ast.Stmt, out: *std.ArrayList(u
   const w = out.writer();
   switch (s.kind) {
     .let => {
-      try w.print("let {s}=", .{s.name});
+      try w.print("let {s}", .{s.name});
+      if (s.ty) |t| try w.print(":{s}", .{try ast.tyName(alloc, t)});
+      try out.append('=');
       try writeExpr(alloc, s.value.?, out);
       try out.append(';');
     },
     .assign => {
-      try w.print("assign {s}=", .{s.name});
+      if (s.target) |tgt| {
+        try out.appendSlice("assign(");
+        try writeExpr(alloc, tgt, out);
+        try out.appendSlice(")=");
+      } else {
+        try w.print("assign {s}=", .{s.name});
+      }
       try writeExpr(alloc, s.value.?, out);
       try out.append(';');
     },

@@ -1,0 +1,32 @@
+struct Node {
+  value: int;
+  next: *Node;
+}
+
+fn sum_or_zero(p: *int) -> int {
+  if (p == null) {
+    return 0;
+  }
+  return *p;
+}
+
+fn main() -> int {
+  let x = 42;
+  let p: *int = &x;
+  print(p == null);
+  print(p != null);
+  print(sum_or_zero(p));
+  let q: *int = null;
+  print(q == null);
+  print(sum_or_zero(q));
+  let n = Node { value: 7, next: null };
+  print(n.value);
+  if (n.next == null) {
+    print(1);
+  }
+  let y = 5;
+  let r = &y;
+  r = null;
+  print(r == null);
+  return 0;
+}
