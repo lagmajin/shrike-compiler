@@ -182,7 +182,7 @@ pub fn analyze(alloc: std.mem.Allocator, funcs: *std.ArrayList(ast.Function)) an
     for (f.params.items) |p| {
       _ = p;
     }
-    try a.checkStmtList(f.body.items);
+    if (!f.is_extern) try a.checkStmtList(f.body.items);
     try fnVars.append(vars);
   }
 

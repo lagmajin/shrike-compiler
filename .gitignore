@@ -11,3 +11,4 @@ external/
 buildlog.txt
 main_test.*
 .commandcode/
+.shrike-cache/

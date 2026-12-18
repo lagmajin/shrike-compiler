@@ -37,4 +37,5 @@ pub const Function = struct {
   params: std.ArrayList(Param),
   body: std.ArrayList(*Stmt),
   retTy: Ty,
+  is_extern: bool = false,
 };

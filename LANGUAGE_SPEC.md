@@ -4,7 +4,8 @@
 
 ```
 program    := fndef*
-fndef      := "fn" IDENT "(" [param ("," param)*] ")" block
+fndef      := ["extern"] "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] block
+externDecl := "extern" "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] ";"
 param      := IDENT ":" typ
 typ        := "int" | "float" | "bool" | "char" | "void"
 block      := "{" stmt* "}"
@@ -15,7 +16,10 @@ ifStmt     := "if" "(" expr ")" block ["else" block]
 whileStmt  := "while" "(" expr ")" block
 returnStmt := "return" [expr] ";"
 exprStmt   := expr ";"
-expr       := unary (("+"|"-"|"*"|"/"|"%"|"=="|"!="|"<"|"<="|">"|">=") unary)*
+expr       := comparison
+comparison := additive (("=="|"!="|"<"|"<="|">"|">=") additive)*
+additive   := multiplicative (("+"|"-") multiplicative)*
+multiplicative := unary (("*"|"/"|"%") unary)*
 unary      := "-" unary | "!" unary | postfix
 postfix    := primary ("(" [expr ("," expr)*] ")")?
 primary    := INT | FLOAT | BOOL | CHAR | IDENT | "(" expr ")"
@@ -52,7 +56,19 @@ primary    := INT | FLOAT | BOOL | CHAR | IDENT | "(" expr ")"
 - 未定義変数、再定義、型不一致、引数数/型不一致、未知の関数、
   void 関数への値返し、int 関数への return なし（検出時はエラー）など。
 
+## 外部 C 関数（隔離された C/C++ 依存）
+
+`extern fn` 宣言は外部 C ABI の関数を宣言する（本体なし）。宣言は
+`shrike import <header.h>` が C ヘッダーから生成するバインディング
+ファイル（`extern fn ...;` の列）を取り込むことで得られる。
+
+- C の `int` / `float` / `char` / `void` のみ対応（プロトタイプ段階）。
+- ポインタ / 参照 / 構造体 / `double` などは未対応で、ミスコンパイルせず
+  診断エラーで失敗する。
+- ヘッダー解析結果は「コンパイラバージョン + ヘッダー内容」の SHA-256 を
+  キーに `.shrike-cache/` へキャッシュされ、変更がなければ再解析を省略する。
+
 ## 出力
 
-コンパイラは入力 `.ac` ファイルを LLVM IR テキスト (`.ll`) に変換する。
+コンパイラは入力 `.sk` ファイルを LLVM IR テキスト (`.ll`) に変換する。
 `print` は `printf` にマッピングされる。

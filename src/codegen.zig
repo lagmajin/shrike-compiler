@@ -282,6 +282,16 @@ const Gen = struct {
     self.label = 0;
     self.terminated = false;
 
+    if (f.is_extern) {
+      try self.emit("declare {s} @{s}(", .{ llTy(f.retTy), f.name });
+      for (f.params.items, 0..) |p, i| {
+        if (i > 0) try self.emit(", ", .{});
+        try self.emit("{s}", .{llTy(p.ty)});
+      }
+      try self.emit(")\n", .{});
+      return self.body.toOwnedSlice();
+    }
+
     try self.emit("define {s} @{s}(", .{ llTy(f.retTy), f.name });
     for (f.params.items, 0..) |p, i| {
       if (i > 0) try self.emit(", ", .{});
@@ -324,7 +334,7 @@ pub fn generate(alloc: std.mem.Allocator, funcs: []ast.Function, checked: *const
 
   var out = std.ArrayList(u8).init(alloc);
   const w = out.writer();
-  try w.writeAll("; Artifact compiler: LLVM IR output\n");
+  try w.writeAll("; Shrike compiler: LLVM IR output\n");
   try w.writeAll("target datalayout = \"e-m:w-p270:32:32-p271:32:64-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n");
   try w.writeAll("target triple = \"x86_64-unknown-windows-gnu\"\n\n");
   try w.writeAll("declare i32 @printf(ptr, ...)\n\n");

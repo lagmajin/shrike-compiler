@@ -94,7 +94,13 @@ pub const Parser = struct {
   }
 
   fn parseFn(self: *Parser, funcs: *std.ArrayList(ast.Function)) ParseErr!void {
-    _ = self.advance();
+    var is_extern = false;
+    if (self.eatText("extern")) is_extern = true;
+    if (self.peek().kind != .ident or !std.mem.eql(u8, self.peek().text, "fn")) {
+      self.err("expected 'fn'");
+      return;
+    }
+    _ = self.advance(); // 'fn'
     if (self.peek().kind != .ident) {
       self.err("expected function name");
       return;
@@ -134,8 +140,19 @@ pub const Parser = struct {
         return;
       };
     }
+    if (is_extern and self.checkKind(.semicolon)) {
+      _ = self.advance();
+      try funcs.append(.{
+        .name = name,
+        .params = params,
+        .body = std.ArrayList(*ast.Stmt).init(self.alloc),
+        .retTy = retTy,
+        .is_extern = true,
+      });
+      return;
+    }
     const body = try self.parseBlock();
-    try funcs.append(.{ .name = name, .params = params, .body = body, .retTy = retTy });
+    try funcs.append(.{ .name = name, .params = params, .body = body, .retTy = retTy, .is_extern = is_extern });
   }
 
   fn parseType(self: *Parser) ?ast.Ty {

@@ -24,6 +24,10 @@
 
 対象: Clang Importer、MSVC ABI、ラッパー生成、COM、Vulkan、DX12。
 
+プロトタイプ実装済み: `shrike import` による C ヘッダー隔離解析、
+`extern fn` バインディング生成、コンテンツアドレスキャッシュ、
+診断エラー（未対応型/ポインタ引数）。本格 Clang Importer はこれから。
+
 ## Phase 5以降: 言語拡張、GPU、実用化
 
 対象: Generics、コンパイル時評価、モジュール、標準ライブラリ、
