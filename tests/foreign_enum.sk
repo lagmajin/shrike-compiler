@@ -1,0 +1,10 @@
+import "cpp_dep/fastmath.h";
+
+fn main() -> int {
+  print(FmMode.FM_FAST);
+  print(FmStatus.FM_ERR);
+  print(fm_mode_get());
+  print(fm_status(FmMode.FM_FAST));
+  print(fm_status(FmMode.FM_OFF));
+  return 0;
+}

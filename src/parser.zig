@@ -21,6 +21,7 @@ pub const Parser = struct {
   errors: std.ArrayList([]const u8),
   imports: std.ArrayList([]const u8),
   structs: std.ArrayList(ast.StructDecl),
+  enums: std.ArrayList(ast.EnumDecl),
 
   pub fn init(toks: std.ArrayList(Token), alloc: std.mem.Allocator) Parser {
     return .{
@@ -29,6 +30,7 @@ pub const Parser = struct {
       .errors = std.ArrayList([]const u8).init(alloc),
       .imports = std.ArrayList([]const u8).init(alloc),
       .structs = std.ArrayList(ast.StructDecl).init(alloc),
+      .enums = std.ArrayList(ast.EnumDecl).init(alloc),
     };
   }
 
@@ -96,6 +98,11 @@ pub const Parser = struct {
       if (self.peek().kind == .ident and std.mem.eql(u8, self.peek().text, "struct")) {
         _ = self.advance();
         try self.parseStruct();
+        continue;
+      }
+      if (self.peek().kind == .ident and std.mem.eql(u8, self.peek().text, "enum")) {
+        _ = self.advance();
+        try self.parseEnum();
         continue;
       }
       const before = self.pos;
@@ -211,6 +218,50 @@ pub const Parser = struct {
     _ = self.advance();
     _ = self.eatKind(.semicolon);
     try self.structs.append(.{ .name = sname, .fields = fields });
+  }
+
+  fn parseEnum(self: *Parser) ParseErr!void {
+    if (self.peek().kind != .ident) {
+      self.err("expected enum name");
+      return;
+    }
+    const ename = self.advance().text;
+    if (!self.eatKind(.lbrace)) {
+      self.err("expected '{' in enum declaration");
+      return;
+    }
+    var items = std.ArrayList(ast.Enumerator).init(self.alloc);
+    var next_val: i64 = 0;
+    while (!self.checkKind(.rbrace) and !self.checkKind(.eof)) {
+      if (self.eatKind(.comma)) continue;
+      if (self.peek().kind != .ident) {
+        self.err("expected enumerator name");
+        _ = self.advance();
+        continue;
+      }
+      const iname = self.advance().text;
+      var val = next_val;
+      if (self.eatKind(.assign)) {
+        var neg = false;
+        if (self.eatKind(.minus)) neg = true;
+        if (self.peek().kind != .int) {
+          self.err("expected integer value for enumerator");
+          _ = self.advance();
+        } else {
+          const lit = self.advance().text;
+          const base: u8 = if (lit.len > 2 and lit[0] == '0' and (lit[1] == 'x' or lit[1] == 'X')) 16 else 10;
+          const numtxt = if (base == 16) lit[2..] else lit;
+          const parsed = std.fmt.parseInt(i64, numtxt, base) catch 0;
+          val = if (neg) -parsed else parsed;
+        }
+      }
+      try items.append(.{ .name = iname, .value = val });
+      next_val = val + 1;
+      _ = self.eatKind(.comma);
+    }
+    _ = self.advance();
+    _ = self.eatKind(.semicolon);
+    try self.enums.append(.{ .name = ename, .items = items });
   }
 
   fn parseType(self: *Parser) ?ast.Ty {

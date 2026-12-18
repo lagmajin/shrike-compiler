@@ -17,7 +17,20 @@ typedef int FmInt;
 typedef struct FmVec *FmVecPtr;
 typedef void *FmHandle;
 
+enum FmMode {
+  FM_OFF = 0,
+  FM_FAST = 5,
+  FM_SLOW
+};
+
+typedef enum FmStatus {
+  FM_OK = 0,
+  FM_ERR = -1
+} FmStatus;
+
 int fm_vec_sum(const struct FmVec *v) { return v->x + v->y; }
 int fm_point_sum(const FmPoint *p) { return p->a + p->b; }
 int fm_vec_x(FmVecPtr v) { return v->x; }
 FmInt fm_add2(FmInt a, FmInt b) { return a + b; }
+enum FmMode fm_mode_get(void) { return FM_FAST; }
+FmStatus fm_status(enum FmMode m) { return m == FM_FAST ? FM_OK : FM_ERR; }

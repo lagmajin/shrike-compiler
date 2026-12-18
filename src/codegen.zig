@@ -359,6 +359,10 @@ const Gen = struct {
         return .{ .s = acc, .ty = .{ .kind = .Struct, .name = e.text } };
       },
       .field_access => {
+        if (e.enum_value) |ev| {
+          const s = try std.fmt.allocPrint(self.alloc, "{d}", .{ev});
+          return .{ .s = s, .ty = ast.tyInt };
+        }
         const fty = e.resolved_ty orelse ast.tyInt;
         const addr = try self.emitFieldAddr(e);
         const t = try self.newTmp();

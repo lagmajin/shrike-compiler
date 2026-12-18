@@ -117,6 +117,19 @@ pub fn serializeStructs(alloc: std.mem.Allocator, structs: []ast.StructDecl) ![]
   return out.toOwnedSlice();
 }
 
+pub fn serializeEnums(alloc: std.mem.Allocator, enums: []ast.EnumDecl) ![]const u8 {
+  var out = std.ArrayList(u8).init(alloc);
+  const w = out.writer();
+  for (enums) |ed| {
+    try w.print("enum {s}{{", .{ed.name});
+    for (ed.items.items) |it| {
+      try w.print("{s}={d},", .{ it.name, it.value });
+    }
+    try out.append('}');
+  }
+  return out.toOwnedSlice();
+}
+
 fn collectExprCallees(alloc: std.mem.Allocator, e: *const ast.Expr, set: *std.StringHashMap(void)) anyerror!void {
   switch (e.kind) {
     .unary => try collectExprCallees(alloc, e.operand.?, set),

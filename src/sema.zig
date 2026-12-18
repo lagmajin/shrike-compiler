@@ -10,9 +10,14 @@ pub const StructInfo = struct {
   fields: []ast.Field,
 };
 
+pub const EnumInfo = struct {
+  items: []ast.Enumerator,
+};
+
 pub const Checked = struct {
   sigs: std.StringHashMap(FuncSig),
   structs: std.StringHashMap(StructInfo),
+  enums: std.StringHashMap(EnumInfo),
   fnVars: std.ArrayList(std.StringHashMap(ast.Ty)),
   errors: std.ArrayList([]const u8),
 };
@@ -27,6 +32,7 @@ const Analyzer = struct {
   alloc: std.mem.Allocator,
   sigs: *const std.StringHashMap(FuncSig),
   structs: *const std.StringHashMap(StructInfo),
+  enums: *const std.StringHashMap(EnumInfo),
   vars: *std.StringHashMap(ast.Ty),
   errors: *std.ArrayList([]const u8),
   curFn: *const ast.Function,
@@ -183,6 +189,18 @@ const Analyzer = struct {
         return .{ .kind = .Struct, .name = e.text };
       },
       .field_access => {
+        if (e.operand.?.kind == .ident and !self.vars.contains(e.operand.?.text)) {
+          if (self.enums.get(e.operand.?.text)) |ei| {
+            for (ei.items) |it| {
+              if (std.mem.eql(u8, it.name, e.text)) {
+                e.enum_value = it.value;
+                return ast.tyInt;
+              }
+            }
+            self.err("unknown enumerator");
+            return ast.tyInt;
+          }
+        }
         const bt = try self.checkExpr(e.operand.?);
         var sname: []const u8 = "";
         if (bt.kind == .Struct or bt.kind == .PtrStruct) {
@@ -265,11 +283,20 @@ pub fn analyze(
   alloc: std.mem.Allocator,
   funcs: *std.ArrayList(ast.Function),
   struct_decls: []ast.StructDecl,
+  enum_decls: []ast.EnumDecl,
 ) anyerror!Checked {
   var errors = std.ArrayList([]const u8).init(alloc);
   var structs = std.StringHashMap(StructInfo).init(alloc);
+  var enums = std.StringHashMap(EnumInfo).init(alloc);
   var sigs = std.StringHashMap(FuncSig).init(alloc);
   var fnVars = std.ArrayList(std.StringHashMap(ast.Ty)).init(alloc);
+
+  for (enum_decls) |ed| {
+    if (enums.contains(ed.name)) try errors.append("duplicate enum definition");
+    const items = try alloc.alloc(ast.Enumerator, ed.items.items.len);
+    for (ed.items.items, 0..) |it, i| items[i] = it;
+    try enums.put(ed.name, .{ .items = items });
+  }
 
   for (struct_decls) |sd| {
     if (structs.contains(sd.name)) try errors.append("duplicate struct definition");
@@ -316,6 +343,7 @@ pub fn analyze(
       .alloc = alloc,
       .sigs = &sigs,
       .structs = &structs,
+      .enums = &enums,
       .vars = &vars,
       .errors = &errors,
       .curFn = f,
@@ -324,5 +352,5 @@ pub fn analyze(
     try fnVars.append(vars);
   }
 
-  return .{ .sigs = sigs, .structs = structs, .fnVars = fnVars, .errors = errors };
+  return .{ .sigs = sigs, .structs = structs, .enums = enums, .fnVars = fnVars, .errors = errors };
 }

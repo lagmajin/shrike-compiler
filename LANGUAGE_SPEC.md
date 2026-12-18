@@ -3,10 +3,12 @@
 ## 基本構文
 
 ```
-program    := (fndef | importStmt | structDecl)*
+program    := (fndef | importStmt | structDecl | enumDecl)*
 importStmt := "import" STRING ";"
 structDecl := "struct" IDENT "{" (field ";")* "}" [";"]
 field      := IDENT ":" typ
+enumDecl   := "enum" IDENT "{" [enumerator ("," enumerator)* [","]] "}" [";"]
+enumerator := IDENT ["=" ["-"] INT]
 fndef      := ["extern"] "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] block
 externDecl := "extern" "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] ";"
 param      := IDENT ":" typ
@@ -69,6 +71,9 @@ primary    := INT | FLOAT | BOOL | CHAR | IDENT | IDENT "{" [IDENT ":" expr (","
 - `&x` は変数・フィールド・`*p` のアドレスをとれる（例: `&r.origin` で `*Point`）。
 - 構造体の値渡し・値返しは可。構造体同士の比較（`==`/`!=`）は不可。
 - 自分自身を値メンバに持つ再帰的構造体は診断エラー（ポインタメンバでの自己参照も未対応）。
+- `enum Name { A, B = 5, C }` で列挙型を宣言する。値は 0 から自動採番、`= <int>` で
+  明示指定（負値可）する。`Name.A` でアクセスし、型は `int`（C enum と同じ ABI）。
+  未知の enumerator は診断エラー。`Name` 自体を変数型として使うことはできない。
 
 ## エラー
 
@@ -89,7 +94,10 @@ primary    := INT | FLOAT | BOOL | CHAR | IDENT | IDENT "{" [IDENT ":" expr (","
 - `struct Name { ... }` と `typedef struct [Name] { ... } Alias;` を取り込み、
   `struct Name*` / `Name*` 引数を `*Name` に変換する。基本型やポインタの
   `typedef`（例: `typedef int FmInt;`, `typedef struct Vec* VecPtr;`）も解決する。
-- 参照 / 複数レベルポインタ / `union` / `enum` / 関数ポインタ / `double` などは
+- `enum Name { ... }` と `typedef enum [Name] { ... } Alias;` を取り込み、Shrike の
+  `enum` 宣言として出力する。enum 型を使う引数/戻り値は `int` として扱う
+  （`= 5` や `= -1` の整数値に対応、式による値指定は未対応）。
+- 参照 / 複数レベルポインタ / `union` / 関数ポインタ / `double` などは
   未対応で、ミスコンパイルせず診断エラーで失敗する。
 - ヘッダー解析結果は「コンパイラバージョン + ヘッダー内容」の SHA-256 を
   キーに `.shrike-cache/` へキャッシュされ、変更がなければ再解析を省略する。

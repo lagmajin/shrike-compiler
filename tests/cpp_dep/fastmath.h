@@ -21,10 +21,23 @@ typedef int FmInt;
 typedef struct FmVec *FmVecPtr;
 typedef void *FmHandle;
 
+enum FmMode {
+  FM_OFF = 0,
+  FM_FAST = 5,
+  FM_SLOW
+};
+
+typedef enum FmStatus {
+  FM_OK = 0,
+  FM_ERR = -1
+} FmStatus;
+
 int fm_vec_sum(const struct FmVec *v);
 int fm_point_sum(const FmPoint *p);
 int fm_vec_x(FmVecPtr v);
 FmInt fm_add2(FmInt a, FmInt b);
+FmMode fm_mode_get(void);
+FmStatus fm_status(FmMode m);
 
 #ifdef __cplusplus
 }

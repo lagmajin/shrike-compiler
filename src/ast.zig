@@ -72,6 +72,7 @@ pub const Expr = struct {
   ival: i64 = 0,
   fval: f64 = 0,
   bval: bool = false,
+  enum_value: ?i64 = null,
   resolved_ty: ?Ty = null,
 };
 
@@ -94,6 +95,13 @@ pub const Field = struct { name: []const u8, ty: Ty };
 pub const StructDecl = struct {
   name: []const u8,
   fields: std.ArrayList(Field),
+};
+
+pub const Enumerator = struct { name: []const u8, value: i64 };
+
+pub const EnumDecl = struct {
+  name: []const u8,
+  items: std.ArrayList(Enumerator),
 };
 
 pub const Function = struct {

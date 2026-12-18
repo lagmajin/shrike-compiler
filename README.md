@@ -19,8 +19,9 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 - 単一レベルのポインタ型（`*int` など）、`&x` / `*p`、`*p = e` 代入
 - `struct` 宣言、構造体リテラル `Point { x: 1, y: 2 }`、フィールド参照/代入（`p.x` / `p.x = e`）、
   構造体ポインタの自動デリファレンス（`q.x`）、値渡し・戻り値、ネストした構造体
+- `enum` 宣言（`enum Color { Red, Green, Blue }`）と `Color.Red` 参照（値は int 型）
 - `import "header.h";` による C ヘッダーの自動取り込み（バインディング生成、ポインタ引数/戻り値、
-  `struct` 定義、`typedef`（基本型・ポインタ・構造体別名）対応）
+  `struct` 定義、`enum` 定義、`typedef`（基本型・ポインタ・構造体別名）対応）
 - 制御構文（`if` / `else` / `while` / `return`）
 - 式（算術演算子、比較演算子、論理 `&&` / `||`、単項 `-` / `!`、関数呼び出し、`print`）
 - セマンティック解析（未定義変数、再定義、型不一致、引数不一致、return 型不一致）
@@ -28,8 +29,8 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 ## 非対応（Phase 1 の明示的な打ち切り）
 
 - 複数レベルのポインタ（`**int`）、ポインタ演算、`null` リテラル、明示的キャスト
-- 参照 / 配列 / 列挙型 / RAII
-- C ヘッダーの未対応構文（`union`・`enum`・関数ポインタ・`double`・可変長配列など）
+- 参照 / 配列 / RAII
+- C ヘッダーの未対応構文（`union`・関数ポインタ・`double`・可変長配列など）
 - 自己参照構造体の値メンバ（再帰的な構造体はポインタ経由のみ未実装）
 - テンプレート / ジェネリクス
 - モジュール / 名前空間
@@ -128,9 +129,24 @@ zig-out\bin\shrike.exe import tests\cpp_dep\fastmath.h -o build\fastmath_binding
 
 ## テスト
 
+一括テストランナー:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1
+```
+
+実行・リンク・出力比較（10プログラム）、診断（4件）、関数単位差分コンパイル（4ケース）、
+C ヘッダー import キャッシュ、常駐モードまでを自動で検証する（計 20 チェック）。
+
+個別テスト:
+
 - `tests/sample.sk`: 関数・while・if/else・print → 実行結果 `42,0,1,2,1`
 - `tests/float.sk`: float 演算 → 実行結果 `3.750000,1,1`
 - `tests/ops.sk`: `&&` / `||` / char リテラル → 実行結果 `1,1,0,1`
+- `tests/enums.sk`: enum 宣言・明示値・負値・`Color.Red` 参照 → 実行結果 `2,0,5,6,-3,5,6`
+- `tests/foreign_enum.sk`: C ヘッダーの enum を取り込み、定数参照と enum 引数/戻り値
+  → 実行結果 `5,-1,5,0,-1`
+- `tests/bad_enum.sk`: 未知の enumerator を診断
 - `tests/pointers.sk`: `&x` / `*p` / `*p = e` / ポインタ引数 → 実行結果 `42,43`
 - `tests/foreign_ptr.sk`: `import` 経由で C 関数に `*int` を渡す → `42,42`
 - `tests/structs.sk`: 構造体リテラル・フィールド操作・構造体ポインタ・ネスト・値渡し/戻り

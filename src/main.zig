@@ -7,7 +7,7 @@ const codegen = @import("codegen.zig");
 const cppimport = @import("cppimport.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.4.0";
+const COMPILER_VERSION = "shrike-0.5.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {
@@ -124,6 +124,7 @@ fn compileOne(
     if (had_error) return false;
     for (bfuncs.items) |bf| try funcs.append(bf);
     for (bp.structs.items) |sd| try p.structs.append(sd);
+    for (bp.enums.items) |ed| try p.enums.append(ed);
   }
   t_import = clockNow(&clock) - ck;
 
@@ -135,7 +136,9 @@ fn compileOne(
   try key_parts.append(src);
   for (import_hashes.items) |h| try key_parts.append(h);
   const structs_text = try fnkey.serializeStructs(alloc, p.structs.items);
-  try key_parts.append(structs_text);
+  const enums_text = try fnkey.serializeEnums(alloc, p.enums.items);
+  const types_text = try std.fmt.allocPrint(alloc, "{s}|{s}", .{ structs_text, enums_text });
+  try key_parts.append(types_text);
   const key = try cacheKey(alloc, key_parts.items);
   std.fs.cwd().makePath(cache_dir) catch {};
   const cc_path = try std.fmt.allocPrint(alloc, "{s}/cc-{s}.ll", .{ cache_dir, key });
@@ -153,7 +156,7 @@ fn compileOne(
   t_cache = clockNow(&clock) - ck;
 
   ck = clockNow(&clock);
-  var checked = try sema.analyze(alloc, &funcs, p.structs.items);
+  var checked = try sema.analyze(alloc, &funcs, p.structs.items, p.enums.items);
   for (checked.errors.items) |er| {
     std.debug.print("error: {s}\n", .{er});
     had_error = true;
@@ -182,7 +185,7 @@ fn compileOne(
     try fk_parts.append(COMPILER_VERSION);
     try fk_parts.append("fnhash");
     try fk_parts.append(ser);
-    try fk_parts.append(structs_text);
+    try fk_parts.append(types_text);
     for (callee_names.items) |cn| {
       if (checked.sigs.get(cn)) |sig| {
         try fk_parts.append(try sigString(alloc, cn, sig));

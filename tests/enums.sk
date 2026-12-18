@@ -1,0 +1,27 @@
+enum Color { Red, Green, Blue }
+
+enum Mode {
+  Off = 0,
+  Fast = 5,
+  Slow,
+  Neg = -3,
+}
+
+fn pick(c: int) -> int {
+  if (c == Color.Green) {
+    return Mode.Fast;
+  }
+  return Mode.Slow;
+}
+
+fn main() -> int {
+  let c = Color.Blue;
+  print(c);
+  print(Color.Red);
+  print(Mode.Fast);
+  print(Mode.Slow);
+  print(Mode.Neg);
+  print(pick(Color.Green));
+  print(pick(Color.Red));
+  return 0;
+}

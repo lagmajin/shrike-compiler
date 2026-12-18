@@ -11,6 +11,7 @@ const TypeRef = struct { base: []const u8, stars: usize };
 
 const Registry = struct {
   structs: std.StringHashMap(void),
+  enums: std.StringHashMap(void),
   typedefs: std.StringHashMap(TypeRef),
 };
 
@@ -34,6 +35,7 @@ fn resolveTypeDepth(reg: *const Registry, base: []const u8, depth: usize) ?TypeR
   if (depth > 8) return null;
   if (mapType(base) != null) return .{ .base = base, .stars = 0 };
   if (reg.structs.contains(base)) return .{ .base = base, .stars = 0 };
+  if (reg.enums.contains(base)) return .{ .base = "int", .stars = 0 };
   if (reg.typedefs.get(base)) |tr| {
     if (resolveTypeDepth(reg, tr.base, depth + 1)) |under| {
       return .{ .base = under.base, .stars = under.stars + tr.stars };
@@ -100,6 +102,12 @@ fn splitTokens(alloc: std.mem.Allocator, seg: []const u8) !std.ArrayList([]const
       try toks.append(word);
       continue;
     }
+    if (std.ascii.isDigit(c)) {
+      const start = i;
+      while (i < seg.len and isIdentChar(seg[i])) i += 1;
+      try toks.append(seg[start..i]);
+      continue;
+    }
     try toks.append(seg[i .. i + 1]);
     i += 1;
   }
@@ -110,7 +118,7 @@ fn isSkippableDecl(items: []const []const u8) bool {
   if (items.len == 0) return true;
   const first = items[0];
   const skips = [_][]const u8{
-    "extern", "typedef", "union", "enum", "class", "namespace",
+    "extern", "typedef", "union", "class", "namespace",
     "using", "template", "static", "inline", "constexpr", "public",
     "private", "protected", "virtual", "return", "if", "for", "while",
   };
@@ -248,6 +256,99 @@ fn parseStructDef(
   return end;
 }
 
+fn parseEnumDef(
+  alloc: std.mem.Allocator,
+  text: []const u8,
+  enum_pos: usize,
+  is_typedef: bool,
+  type_bindings: *std.ArrayList(u8),
+  reg: *Registry,
+  errors: *std.ArrayList([]const u8),
+) !?usize {
+  var p = skipWs(text, enum_pos + "enum".len);
+  var name: []const u8 = "";
+  const w = readWord(text, p);
+  if (w.word.len > 0) {
+    name = w.word;
+    p = skipWs(text, w.next);
+  }
+  if (p >= text.len or text[p] != '{') return null;
+  var q = p + 1;
+  while (q < text.len and text[q] != '}') q += 1;
+  if (q >= text.len) {
+    try errors.append("unterminated enum definition in header");
+    return null;
+  }
+  const block = text[p + 1 .. q];
+  var end = q + 1;
+  var alias: []const u8 = "";
+  if (is_typedef) {
+    end = skipWs(text, end);
+    const aw = readWord(text, end);
+    if (aw.word.len > 0) {
+      alias = aw.word;
+      end = skipWs(text, aw.next);
+    }
+  }
+  if (end < text.len and text[end] == ';') end += 1;
+
+  const canon: []const u8 = if (name.len > 0) name else alias;
+  if (canon.len == 0) {
+    try errors.append("anonymous enum without typedef name is not supported");
+    return end;
+  }
+  try reg.enums.put(canon, {});
+  if (alias.len > 0) try reg.enums.put(alias, {});
+
+  var out = std.ArrayList(u8).init(alloc);
+  try out.writer().print("enum {s} {{\n", .{canon});
+  var next_val: i64 = 0;
+  var it = std.mem.splitScalar(u8, block, ',');
+  while (it.next()) |raw| {
+    const fr = std.mem.trim(u8, raw, " \t\r\n");
+    if (fr.len == 0) continue;
+    const toks = try splitTokens(alloc, fr);
+    const items = toks.items;
+    if (items.len == 0) continue;
+    const iname = items[0];
+    if (!isIdentStart(iname[0])) {
+      try errors.append("unsupported enum entry in header");
+      continue;
+    }
+    var val = next_val;
+    if (items.len >= 3 and std.mem.eql(u8, items[1], "=")) {
+      var neg = false;
+      var k: usize = 2;
+      if (k < items.len and std.mem.eql(u8, items[k], "-")) {
+        neg = true;
+        k += 1;
+      }
+      if (k < items.len) {
+        const lit = items[k];
+        const base: u8 = if (lit.len > 2 and lit[0] == '0' and (lit[1] == 'x' or lit[1] == 'X')) 16 else 10;
+        const numtxt = if (base == 16) lit[2..] else lit;
+        const parsed = std.fmt.parseInt(i64, numtxt, base) catch blk: {
+          try errors.append("unsupported enum value expression in header");
+          break :blk 0;
+        };
+        val = if (neg) -parsed else parsed;
+      }
+      if (k + 1 < items.len) {
+        try errors.append("unsupported enum value expression in header");
+        continue;
+      }
+    } else if (items.len != 1) {
+      try errors.append("unsupported enum entry syntax in header");
+      continue;
+    }
+    try out.writer().print("  {s} = {d},\n", .{ iname, val });
+    next_val = val + 1;
+  }
+  try out.appendSlice("};\n");
+  try type_bindings.appendSlice(out.items);
+  return end;
+}
+
 fn extractStructs(
   alloc: std.mem.Allocator,
   text: []const u8,
@@ -271,6 +372,25 @@ fn extractStructs(
     }
     if (matchWordAt(text, i, "struct")) {
       if (try parseStructDef(alloc, text, i, false, struct_bindings, reg, errors)) |end_pos| {
+        var k = i;
+        while (k < end_pos) : (k += 1) try cleaned.append(' ');
+        i = end_pos;
+        continue;
+      }
+    }
+    if (matchWordAt(text, i, "typedef")) {
+      const j = skipWs(text, i + "typedef".len);
+      if (matchWordAt(text, j, "enum")) {
+        if (try parseEnumDef(alloc, text, j, true, struct_bindings, reg, errors)) |end_pos| {
+          var k = i;
+          while (k < end_pos) : (k += 1) try cleaned.append(' ');
+          i = end_pos;
+          continue;
+        }
+      }
+    }
+    if (matchWordAt(text, i, "enum")) {
+      if (try parseEnumDef(alloc, text, i, false, struct_bindings, reg, errors)) |end_pos| {
         var k = i;
         while (k < end_pos) : (k += 1) try cleaned.append(' ');
         i = end_pos;
@@ -345,7 +465,7 @@ fn parseDecl(
   if (isSkippableDecl(items)) return;
 
   var idx: usize = 0;
-  if (idx < items.len and std.mem.eql(u8, items[idx], "struct")) idx += 1;
+  if (idx < items.len and (std.mem.eql(u8, items[idx], "struct") or std.mem.eql(u8, items[idx], "enum"))) idx += 1;
   if (idx >= items.len) return;
   const retTr = resolveType(reg, items[idx]) orelse {
     try errors.append(try std.fmt.allocPrint(alloc, "unsupported C return type '{s}'", .{items[idx]}));
@@ -389,10 +509,10 @@ fn parseDecl(
       try errors.append("unexpected '*' in parameter");
       return;
     }
-    if (std.mem.eql(u8, it, "struct")) {
+    if (std.mem.eql(u8, it, "struct") or std.mem.eql(u8, it, "enum")) {
       idx += 1;
       if (idx >= items.len) {
-        try errors.append("expected struct name in parameter");
+        try errors.append("expected struct/enum name in parameter");
         return;
       }
       it = items[idx];
@@ -442,7 +562,7 @@ pub fn importHeader(
   header_text: []const u8,
   cache_dir: []const u8,
 ) !ImportResult {
-  const version = "shrike-cppimport-v4";
+  const version = "shrike-cppimport-v5";
   var hasher = std.crypto.hash.sha2.Sha256.init(.{});
   hasher.update(version);
   hasher.update(header_text);
@@ -469,6 +589,7 @@ pub fn importHeader(
   var cleaned = std.ArrayList(u8).init(alloc);
   var reg = Registry{
     .structs = std.StringHashMap(void).init(alloc),
+    .enums = std.StringHashMap(void).init(alloc),
     .typedefs = std.StringHashMap(TypeRef).init(alloc),
   };
   try extractStructs(alloc, stripped, &struct_bindings, &cleaned, &reg, &errors);

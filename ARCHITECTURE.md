@@ -17,6 +17,9 @@ tests/
   sample.sk        -- 正常系サンプル
   float.sk         -- float 演算サンプル
   ops.sk           -- 論理演算・char リテラルサンプル
+  enums.sk         -- enum 宣言と Name.Member 参照サンプル
+  bad_enum.sk      -- 未知 enumerator の診断サンプル
+  foreign_enum.sk  -- C ヘッダー enum の取り込みサンプル
   structs.sk       -- 構造体宣言・リテラル・フィールド・構造体ポインタ・ネスト
   bad_struct.sk    -- 構造体の診断系サンプル
   pointers.sk      -- ポインタ演算サンプル (&x / *p / *p = e)
@@ -80,6 +83,10 @@ header.h
 - 構造体の操作: リテラルは `insertvalue` の連鎖、フィールド参照は `getelementptr`
   + `load`、フィールド代入は GEP + `store`。`*Name` へのフィールド参照は
   ポインタ値を読み出して GEP する（自動デリファレンス）。
+- `enum` は sema の列挙テーブルで解決し、`Name.Member` 参照は sema が
+  `Expr.enum_value` に整数値を記録、codegen は i32 定数として出力する
+  （列挙型の値は int 型・C enum と同じ ABI）。enum 定義は構造体定義と同様に
+  シリアライズしてキャッシュキーに含める。
 - ポインタ操作: `&x` は変数の alloca をそのままポインタ値として返し、
   `*p` は `load`、`*p = e` は `store` に変換する。
 - 変数スコープは Phase 1 では関数単位のフラットスコープとし、宣言順に可視。
@@ -108,10 +115,11 @@ header.h
   別バックエンド追加時は codegen を差し替え可能。
 - C ヘッダー解析は Phase 1 プロトタイプとして独自の軽量スキャナで行う
   （`extern "C"`, コメント, `#` ディレクティブ, 基本型 C ABI 宣言 + 単一レベル
-  ポインタ, `const`/`volatile`/`restrict` 無視）。`struct` 定義・`typedef struct`・
-  基本型/ポインタ/構造体の `typedef` 別名を解決して Shrike バインディングに含める。
+  ポインタ, `const`/`volatile`/`restrict` 無視）。`struct` / `enum` 定義・
+  `typedef struct` / `typedef enum`・基本型/ポインタ/構造体の `typedef` 別名を
+  解決して Shrike バインディングに含める。C enum 型は ABI 上 int として扱う。
   Phase 4 で Clang AST ベースの本格 Importer に置き換える。
-  解析器バージョンは `shrike-cppimport-v4`。
+  解析器バージョンは `shrike-cppimport-v5`。
 - コンパイルキャッシュは単一ソース前提のファイル単位キャッシュ + 関数単位 IR
   キャッシュ。依存キーには呼び出し先シグネチャ・import ハッシュ・コンパイラ
   バージョンを含める。Phase 3 で複数モジュール・依存グラフ管理・常駐化へ拡張する。
@@ -124,11 +132,11 @@ header.h
 - ブロックごとのスコープは未実装（関数単位スコープ）。
 - `&&` / `||` の短絡評価は未実装。
 - if/else で return が先行する場合の後続文は無視される簡易実装。
-- C インポートは C ABI の基本型宣言 + 単一レベルポインタ + `struct`/`typedef` のみ。
-  クラス・テンプレート・COM・複数レベルポインタ・union/enum・関数ポインタ・
+- C インポートは C ABI の基本型宣言 + 単一レベルポインタ + `struct`/`enum`/`typedef` のみ。
+  クラス・テンプレート・COM・複数レベルポインタ・union・関数ポインタ・
   可変長/配列フィールド・double は未対応。
-- ポインタ演算、`null` リテラル、明示的キャスト、配列、列挙型、RAII は未実装
+- ポインタ演算、`null` リテラル、明示的キャスト、配列、RAII は未実装
   （Phase 2 の残り）。
 - 構造体の関数キャッシュキーには全構造体定義のシリアライズを含める
   （レイアウト変更時に呼び出し側の IR も無効化するため）。
-- 複数ファイルのモジュール化・差分コンパイル・常駐化は未着手（Phase 3）。
+- 複数ファイルのモジュール化・ディスク上の永続モジュールは未着手（Phase 3）。

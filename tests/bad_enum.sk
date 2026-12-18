@@ -1,0 +1,6 @@
+enum Color { Red, Green }
+
+fn main() -> int {
+  print(Color.Blue);
+  return 0;
+}
