@@ -21,6 +21,8 @@ tests/
   foreign_arrays.sk -- C 構造体の配列フィールド取り込みサンプル
   null.sk          -- null・let 型注釈・再帰構造体ポインタサンプル
   bad_null.sk      -- 型注釈ミスの診断サンプル
+  loop_control.sk  -- break / continue（ネスト含む）サンプル
+  bad_break.sk     -- ループ外 break の診断サンプル
   enums.sk         -- enum 宣言と Name.Member 参照サンプル
   bad_enum.sk      -- 未知 enumerator の診断サンプル
   foreign_enum.sk  -- C ヘッダー enum の取り込みサンプル
@@ -104,6 +106,9 @@ header.h
   （`*p = e` / `p.x = e` / `a[i] = e`）の左辺式も含める（変更検知漏れ防止）。
 - ポインタ操作: `&x` は変数の alloca をそのままポインタ値として返し、
   `*p` は `load`、`*p = e` は `store` に変換する。
+- `break` / `continue` は codegen のループ文脈スタック (`loops`) に現在の
+  break 先 / continue 先ラベルを積んで分岐を出力する。sema はループ深さを
+  追跡し、ループ外では診断エラーにする。
 - 変数スコープは Phase 1 では関数単位のフラットスコープとし、宣言順に可視。
 - 関数は `fn name(param: type, ...) -> retType { ... }` 形式。
 - `print` は `printf` にマッピングする（float は ABI に合わせて double へ fpext、

@@ -111,6 +111,8 @@ fn writeStmt(alloc: std.mem.Allocator, s: *const ast.Stmt, out: *std.ArrayList(u
       try writeExpr(alloc, s.value.?, out);
       try out.appendSlice(");");
     },
+    .break_ => try out.appendSlice("break;"),
+    .continue_ => try out.appendSlice("continue;"),
   }
 }
 
@@ -187,6 +189,7 @@ fn collectStmtCallees(alloc: std.mem.Allocator, s: *const ast.Stmt, set: *std.St
       try collectExprCallees(alloc, s.cond.?, set);
       for (s.then.items) |st| try collectStmtCallees(alloc, st, set);
     },
+    .break_, .continue_ => {},
   }
 }
 

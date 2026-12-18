@@ -50,6 +50,7 @@ const Analyzer = struct {
   vars: *std.StringHashMap(ast.Ty),
   errors: *std.ArrayList([]const u8),
   curFn: *const ast.Function,
+  loop_depth: usize = 0,
 
   fn err(self: *Analyzer, msg: []const u8) void {
     self.errors.append(msg) catch {};
@@ -304,7 +305,12 @@ const Analyzer = struct {
       .while_ => {
         const ct = try self.checkExpr(s.cond.?);
         if (ct.kind != .Bool) self.err("while condition must be bool");
+        self.loop_depth += 1;
         try self.checkStmtList(s.then.items);
+        self.loop_depth -= 1;
+      },
+      .break_, .continue_ => {
+        if (self.loop_depth == 0) self.err("break/continue outside loop");
       },
       .return_ => {
         if (s.value) |v| {

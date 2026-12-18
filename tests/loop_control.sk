@@ -1,0 +1,31 @@
+fn main() -> int {
+  let i = 0;
+  let s = 0;
+  while (i < 10) {
+    i = i + 1;
+    if (i == 3) {
+      continue;
+    }
+    if (i == 6) {
+      break;
+    }
+    s = s + i;
+  }
+  print(s);
+  print(i);
+  let j = 0;
+  let count = 0;
+  while (j < 3) {
+    let k = 0;
+    while (k < 3) {
+      k = k + 1;
+      if (k == 2) {
+        continue;
+      }
+      count = count + 1;
+    }
+    j = j + 1;
+  }
+  print(count);
+  return 0;
+}

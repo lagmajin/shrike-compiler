@@ -61,6 +61,7 @@ Invoke-ProgramTest "arrays" "tests\arrays.sk" "10`n30`n5`n99`n11`n145"
 Invoke-ProgramTest "foreign_arrays" "tests\foreign_arrays.sk" "10`n20`n28" $fastmathC
 Invoke-ProgramTest "enums" "tests\enums.sk" "2`n0`n5`n6`n-3`n5`n6"
 Invoke-ProgramTest "null" "tests\null.sk" "0`n1`n42`n1`n0`n7`n1`n1"
+Invoke-ProgramTest "loop_control" "tests\loop_control.sk" "12`n6`n6"
 Invoke-ProgramTest "pointers" "tests\pointers.sk" "42`n43"
 Invoke-ProgramTest "structs" "tests\structs.sk" "10`n32`n20`n20`n8`n28`n20`n3`n7`n15`n3"
 Invoke-ProgramTest "use_foreign_import" "tests\use_foreign_import.sk" "42`n42" $fastmathC
@@ -73,6 +74,7 @@ Test-Diagnostic "bad_pointer" "tests\bad_pointer.sk" "cannot dereference non-poi
 Test-Diagnostic "bad_struct" "tests\bad_struct.sk" "unknown struct field"
 Test-Diagnostic "bad_enum" "tests\bad_enum.sk" "unknown enumerator"
 Test-Diagnostic "bad_null" "tests\bad_null.sk" "let type mismatch"
+Test-Diagnostic "bad_break" "tests\bad_break.sk" "break/continue outside loop"
 
 # Incremental function cache behavior
 $incCache = Join-Path $build "inccache"

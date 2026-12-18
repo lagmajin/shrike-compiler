@@ -4,6 +4,7 @@ const sema = @import("sema.zig");
 
 const VarInfo = struct { reg: []const u8, ty: ast.Ty };
 const Val = struct { s: []const u8, ty: ast.Ty };
+const LoopCtx = struct { brk: []const u8, cont: []const u8 };
 
 const Gen = struct {
   alloc: std.mem.Allocator,
@@ -15,6 +16,7 @@ const Gen = struct {
   vars: std.StringHashMap(VarInfo),
   sigs: *const std.StringHashMap(sema.FuncSig),
   structs: *const std.StringHashMap(sema.StructInfo),
+  loops: std.ArrayList(LoopCtx),
   terminated: bool = false,
   prefix: []const u8 = "",
 
@@ -30,6 +32,7 @@ const Gen = struct {
       .vars = std.StringHashMap(VarInfo).init(alloc),
       .sigs = sigs,
       .structs = structs,
+      .loops = std.ArrayList(LoopCtx).init(alloc),
     };
   }
 
@@ -173,10 +176,26 @@ const Gen = struct {
         try self.emit("  br i1 {s}, label %{s}, label %{s}\n", .{ cond.s, lbody, lend });
         try self.emit("{s}:\n", .{lbody});
         self.terminated = false;
+        try self.loops.append(.{ .brk = lend, .cont = lcond });
         try self.emitStmtList(s.then.items);
+        _ = self.loops.pop();
         if (!self.terminated) try self.emit("  br label %{s}\n", .{lcond});
         try self.emit("{s}:\n", .{lend});
         self.terminated = false;
+      },
+      .break_ => {
+        if (self.loops.items.len > 0) {
+          const ctx = self.loops.items[self.loops.items.len - 1];
+          try self.emit("  br label %{s}\n", .{ctx.brk});
+          self.terminated = true;
+        }
+      },
+      .continue_ => {
+        if (self.loops.items.len > 0) {
+          const ctx = self.loops.items[self.loops.items.len - 1];
+          try self.emit("  br label %{s}\n", .{ctx.cont});
+          self.terminated = true;
+        }
       },
     }
   }

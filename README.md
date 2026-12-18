@@ -25,7 +25,7 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
   構造体の配列フィールド（`s.v[i]`）
 - `import "header.h";` による C ヘッダーの自動取り込み（バインディング生成、ポインタ引数/戻り値、
   `struct` 定義、`enum` 定義、`typedef`（基本型・ポインタ・構造体別名）、配列フィールド/配列引数対応）
-- 制御構文（`if` / `else` / `while` / `return`）
+- 制御構文（`if` / `else` / `while` / `return` / `break` / `continue`）
 - 式（算術演算子、比較演算子、論理 `&&` / `||`、単項 `-` / `!`、関数呼び出し、`print`）
 - セマンティック解析（未定義変数、再定義、型不一致、引数不一致、return 型不一致）
 
@@ -152,6 +152,8 @@ C ヘッダー import キャッシュ、常駐モードまでを自動で検証�
 - `tests/enums.sk`: enum 宣言・明示値・負値・`Color.Red` 参照 → 実行結果 `2,0,5,6,-3,5,6`
 - `tests/null.sk`: `null` 代入・`p == null` 比較・再帰構造体のポインタメンバ・`let` 型注釈
   → 実行結果 `0,1,42,1,0,7,1,1`
+- `tests/loop_control.sk`: `break` / `continue`・ネストループ → 実行結果 `12,6,6`
+- `tests/bad_break.sk`: ループ外の `break` を診断
 - `tests/bad_null.sk`: ポインタ型注釈への int 代入を診断
 - `tests/foreign_enum.sk`: C ヘッダーの enum を取り込み、定数参照と enum 引数/戻り値
   → 実行結果 `5,-1,5,0,-1`

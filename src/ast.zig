@@ -93,7 +93,7 @@ pub const Expr = struct {
   resolved_ty: ?Ty = null,
 };
 
-pub const StmtKind = enum { let, assign, if_, while_, return_, expr_stmt };
+pub const StmtKind = enum { let, assign, if_, while_, return_, expr_stmt, break_, continue_ };
 
 pub const Stmt = struct {
   kind: StmtKind,

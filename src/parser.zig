@@ -419,6 +419,16 @@ pub const Parser = struct {
       try stmts.append(s);
       return;
     }
+    if (self.eatText("break")) {
+      if (!self.eatKind(.semicolon)) self.err("expected ';' after break");
+      try stmts.append(try self.mkStmt(.{ .kind = .break_ }));
+      return;
+    }
+    if (self.eatText("continue")) {
+      if (!self.eatKind(.semicolon)) self.err("expected ';' after continue");
+      try stmts.append(try self.mkStmt(.{ .kind = .continue_ }));
+      return;
+    }
     const value = try self.parseExpr();
     if (!self.eatKind(.semicolon)) self.err("expected ';'");
     const s = try self.mkStmt(.{ .kind = .expr_stmt, .value = value });
