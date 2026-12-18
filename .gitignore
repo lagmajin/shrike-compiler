@@ -1,0 +1,13 @@
+.zig-cache/
+zig-out/
+zig/
+zig.zip
+build/
+*.exe
+*.obj
+*.pdb
+*.ll
+external/
+buildlog.txt
+main_test.*
+.commandcode/

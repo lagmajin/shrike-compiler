@@ -1,0 +1,20 @@
+fn add(a: int, b: int) -> int {
+  return a + b;
+}
+
+fn main() -> int {
+  let x = 10;
+  let y = add(x, 32);
+  print(y);
+  let i = 0;
+  while (i < 3) {
+    print(i);
+    i = i + 1;
+  }
+  if (y == 42) {
+    print(true);
+  } else {
+    print(false);
+  }
+  return 0;
+}

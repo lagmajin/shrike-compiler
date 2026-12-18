@@ -1,0 +1,379 @@
+const std = @import("std");
+const ast = @import("ast.zig");
+const lexer = @import("lexer.zig");
+const TokKind = lexer.TokKind;
+const Token = lexer.Token;
+
+const eofToken = Token{ .kind = .eof, .text = "end", .line = 0, .col = 0 };
+
+const ParseErr = error{OutOfMemory};
+
+fn isTypeName(text: []const u8) bool {
+  return std.mem.eql(u8, text, "int") or std.mem.eql(u8, text, "float") or
+    std.mem.eql(u8, text, "bool") or std.mem.eql(u8, text, "char") or
+    std.mem.eql(u8, text, "void");
+}
+
+pub const Parser = struct {
+  toks: std.ArrayList(Token),
+  pos: usize = 0,
+  alloc: std.mem.Allocator,
+  errors: std.ArrayList([]const u8),
+
+  pub fn init(toks: std.ArrayList(Token), alloc: std.mem.Allocator) Parser {
+    return .{
+      .toks = toks,
+      .alloc = alloc,
+      .errors = std.ArrayList([]const u8).init(alloc),
+    };
+  }
+
+  fn err(self: *Parser, msg: []const u8) void {
+    self.errors.append(msg) catch {};
+  }
+
+  fn peek(self: *Parser) Token {
+    if (self.pos >= self.toks.items.len) return eofToken;
+    return self.toks.items[self.pos];
+  }
+
+  fn peekAt(self: *Parser, n: usize) Token {
+    const idx = self.pos + n;
+    if (idx >= self.toks.items.len) return eofToken;
+    return self.toks.items[idx];
+  }
+
+  fn advance(self: *Parser) Token {
+    const t = self.peek();
+    if (t.kind != .eof) self.pos += 1;
+    return t;
+  }
+
+  fn checkKind(self: *Parser, k: TokKind) bool {
+    return self.peek().kind == k;
+  }
+
+  fn checkText(self: *Parser, t: []const u8) bool {
+    return std.mem.eql(u8, self.peek().text, t);
+  }
+
+  fn eatKind(self: *Parser, k: TokKind) bool {
+    if (self.checkKind(k)) {
+      _ = self.advance();
+      return true;
+    }
+    return false;
+  }
+
+  fn eatText(self: *Parser, t: []const u8) bool {
+    if (self.checkText(t)) {
+      _ = self.advance();
+      return true;
+    }
+    return false;
+  }
+
+  pub fn parseProgram(self: *Parser) ParseErr!std.ArrayList(ast.Function) {
+    var funcs = std.ArrayList(ast.Function).init(self.alloc);
+    while (self.peek().kind != .eof) {
+      try self.parseFn(&funcs);
+    }
+    return funcs;
+  }
+
+  fn mkExpr(self: *Parser, e: ast.Expr) ParseErr!*ast.Expr {
+    const n = try self.alloc.create(ast.Expr);
+    n.* = e;
+    return n;
+  }
+
+  fn mkStmt(self: *Parser, s: ast.Stmt) ParseErr!*ast.Stmt {
+    const n = try self.alloc.create(ast.Stmt);
+    n.* = s;
+    return n;
+  }
+
+  fn parseFn(self: *Parser, funcs: *std.ArrayList(ast.Function)) ParseErr!void {
+    _ = self.advance();
+    if (self.peek().kind != .ident) {
+      self.err("expected function name");
+      return;
+    }
+    const name = self.advance().text;
+    if (!self.eatKind(.lparen)) {
+      self.err("expected '('");
+      return;
+    }
+    var params = std.ArrayList(ast.Param).init(self.alloc);
+    if (!self.eatKind(.rparen)) {
+      while (true) {
+        if (self.peek().kind != .ident) {
+          self.err("expected parameter name");
+          break;
+        }
+        const pname = self.advance().text;
+        if (!self.eatKind(.colon)) {
+          self.err("expected ':' in parameter");
+          break;
+        }
+        const ty = self.parseType() orelse {
+          self.err("expected type in parameter");
+          break;
+        };
+        try params.append(.{ .name = pname, .ty = ty });
+        if (!self.eatKind(.comma)) break;
+      }
+      if (!self.eatKind(.rparen)) self.err("expected ')'");
+    }
+    var retTy = ast.Ty.Int;
+    if (self.checkKind(.minus) and self.peekAt(1).kind == .gt) {
+      _ = self.advance();
+      _ = self.advance();
+      retTy = self.parseType() orelse {
+        self.err("expected return type");
+        return;
+      };
+    }
+    const body = try self.parseBlock();
+    try funcs.append(.{ .name = name, .params = params, .body = body, .retTy = retTy });
+  }
+
+  fn parseType(self: *Parser) ?ast.Ty {
+    if (self.peek().kind != .ident or !isTypeName(self.peek().text)) return null;
+    const t = self.advance().text;
+    if (std.mem.eql(u8, t, "int")) return .Int;
+    if (std.mem.eql(u8, t, "float")) return .Float;
+    if (std.mem.eql(u8, t, "bool")) return .Bool;
+    if (std.mem.eql(u8, t, "char")) return .Char;
+    if (std.mem.eql(u8, t, "void")) return .Void;
+    return null;
+  }
+
+  fn parseBlock(self: *Parser) ParseErr!std.ArrayList(*ast.Stmt) {
+    if (!self.eatKind(.lbrace)) {
+      self.err("expected '{'");
+      return std.ArrayList(*ast.Stmt).init(self.alloc);
+    }
+    var stmts = std.ArrayList(*ast.Stmt).init(self.alloc);
+    while (!self.checkKind(.rbrace) and !self.checkKind(.eof)) {
+      try self.parseStmt(&stmts);
+    }
+    _ = self.advance();
+    return stmts;
+  }
+
+  fn parseStmt(self: *Parser, stmts: *std.ArrayList(*ast.Stmt)) ParseErr!void {
+    if (self.eatText("let")) {
+      if (self.peek().kind != .ident) {
+        self.err("expected identifier after 'let'");
+        return;
+      }
+      const name = self.advance().text;
+      if (!self.eatKind(.assign)) {
+        self.err("expected '=' in let");
+        return;
+      }
+      const value = try self.parseExpr();
+      if (!self.eatKind(.semicolon)) self.err("expected ';'");
+      const s = try self.mkStmt(.{ .kind = .let, .name = name, .value = value });
+      try stmts.append(s);
+      return;
+    }
+    if (self.peek().kind == .ident and self.peekAt(1).kind == .assign) {
+      const name = self.advance().text;
+      _ = self.advance();
+      const value = try self.parseExpr();
+      if (!self.eatKind(.semicolon)) self.err("expected ';'");
+      const s = try self.mkStmt(.{ .kind = .assign, .name = name, .value = value });
+      try stmts.append(s);
+      return;
+    }
+    if (self.eatText("if")) {
+      if (!self.eatKind(.lparen)) {
+        self.err("expected '(' after 'if'");
+        return;
+      }
+      const cond = try self.parseExpr();
+      if (!self.eatKind(.rparen)) self.err("expected ')'");
+      const then = try self.parseBlock();
+      var else_body: ?std.ArrayList(*ast.Stmt) = null;
+      if (self.eatText("else")) {
+        else_body = try self.parseBlock();
+      }
+      const s = try self.mkStmt(.{ .kind = .if_, .cond = cond, .then = then, .else_body = else_body });
+      try stmts.append(s);
+      return;
+    }
+    if (self.eatText("while")) {
+      if (!self.eatKind(.lparen)) {
+        self.err("expected '(' after 'while'");
+        return;
+      }
+      const cond = try self.parseExpr();
+      if (!self.eatKind(.rparen)) self.err("expected ')'");
+      const body = try self.parseBlock();
+      const s = try self.mkStmt(.{ .kind = .while_, .cond = cond, .then = body });
+      try stmts.append(s);
+      return;
+    }
+    if (self.eatText("return")) {
+      if (self.checkKind(.semicolon)) {
+        _ = self.advance();
+        const s = try self.mkStmt(.{ .kind = .return_, .value = null });
+        try stmts.append(s);
+        return;
+      }
+      const value = try self.parseExpr();
+      if (!self.eatKind(.semicolon)) self.err("expected ';'");
+      const s = try self.mkStmt(.{ .kind = .return_, .value = value });
+      try stmts.append(s);
+      return;
+    }
+    const value = try self.parseExpr();
+    if (!self.eatKind(.semicolon)) self.err("expected ';'");
+    const s = try self.mkStmt(.{ .kind = .expr_stmt, .value = value });
+    try stmts.append(s);
+  }
+
+  fn parseExpr(self: *Parser) ParseErr!*ast.Expr {
+    return self.parseComparison();
+  }
+
+  fn parseComparison(self: *Parser) ParseErr!*ast.Expr {
+    var lhs = try self.parseAdditive();
+    while (true) {
+      const k = self.peek().kind;
+      if (k != .eq_eq and k != .ne and k != .lt and k != .le and k != .gt and k != .ge) break;
+      const op: ast.Op = blk: {
+        break :blk switch (k) {
+          .eq_eq => .eq,
+          .ne => .ne,
+          .lt => .lt,
+          .le => .le,
+          .gt => .gt,
+          .ge => .ge,
+          else => unreachable,
+        };
+      };
+      _ = self.advance();
+      const rhs = try self.parseAdditive();
+      const n = try self.mkExpr(.{ .kind = .binary, .op = op, .lhs = lhs, .rhs = rhs });
+      lhs = n;
+    }
+    return lhs;
+  }
+
+  fn parseAdditive(self: *Parser) ParseErr!*ast.Expr {
+    var lhs = try self.parseMultiplicative();
+    while (self.checkKind(.plus) or self.checkKind(.minus)) {
+      const op: ast.Op = if (self.checkKind(.plus)) .add else .sub;
+      _ = self.advance();
+      const rhs = try self.parseMultiplicative();
+      const n = try self.mkExpr(.{ .kind = .binary, .op = op, .lhs = lhs, .rhs = rhs });
+      lhs = n;
+    }
+    return lhs;
+  }
+
+  fn parseMultiplicative(self: *Parser) ParseErr!*ast.Expr {
+    var lhs = try self.parseUnary();
+    while (self.checkKind(.star) or self.checkKind(.slash) or self.checkKind(.percent)) {
+      const op: ast.Op = blk: {
+        break :blk switch (self.peek().kind) {
+          .star => .mul,
+          .slash => .div,
+          .percent => .mod,
+          else => unreachable,
+        };
+      };
+      _ = self.advance();
+      const rhs = try self.parseUnary();
+      const n = try self.mkExpr(.{ .kind = .binary, .op = op, .lhs = lhs, .rhs = rhs });
+      lhs = n;
+    }
+    return lhs;
+  }
+
+  fn parseUnary(self: *Parser) ParseErr!*ast.Expr {
+    if (self.checkKind(.minus)) {
+      _ = self.advance();
+      const operand = try self.parseUnary();
+      const n = try self.mkExpr(.{ .kind = .unary, .op = .neg, .operand = operand });
+      return n;
+    }
+    if (self.checkKind(.not)) {
+      _ = self.advance();
+      const operand = try self.parseUnary();
+      const n = try self.mkExpr(.{ .kind = .unary, .op = .not, .operand = operand });
+      return n;
+    }
+    return self.parsePostfix();
+  }
+
+  fn parsePostfix(self: *Parser) ParseErr!*ast.Expr {
+    var e = try self.parsePrimary();
+    while (self.eatKind(.lparen)) {
+      var args = std.ArrayList(*ast.Expr).init(self.alloc);
+      if (!self.checkKind(.rparen)) {
+        while (true) {
+          try args.append(try self.parseExpr());
+          if (!self.eatKind(.comma)) break;
+        }
+      }
+      if (!self.eatKind(.rparen)) {
+        self.err("expected ')'");
+        continue;
+      }
+      const callee = calleeOf(e);
+      const n = try self.mkExpr(.{ .kind = .call, .text = callee, .args = args });
+      e = n;
+    }
+    return e;
+  }
+
+  fn parsePrimary(self: *Parser) ParseErr!*ast.Expr {
+    const t = self.peek();
+    switch (t.kind) {
+      .int => {
+        _ = self.advance();
+        const v = std.fmt.parseInt(i64, t.text, 10) catch 0;
+        return try self.mkExpr(.{ .kind = .int_lit, .text = t.text, .ival = v });
+      },
+      .float => {
+        _ = self.advance();
+        const v = std.fmt.parseFloat(f64, t.text) catch 0;
+        return try self.mkExpr(.{ .kind = .float_lit, .text = t.text, .fval = v });
+      },
+      .char => {
+        _ = self.advance();
+        return try self.mkExpr(.{ .kind = .char_lit, .text = t.text });
+      },
+      .ident => {
+        _ = self.advance();
+        if (std.mem.eql(u8, t.text, "true")) {
+          return try self.mkExpr(.{ .kind = .bool_lit, .bval = true });
+        }
+        if (std.mem.eql(u8, t.text, "false")) {
+          return try self.mkExpr(.{ .kind = .bool_lit, .bval = false });
+        }
+        return try self.mkExpr(.{ .kind = .ident, .text = t.text });
+      },
+      .lparen => {
+        _ = self.advance();
+        const e = try self.parseExpr();
+        if (!self.eatKind(.rparen)) self.err("expected ')'");
+        return e;
+      },
+      else => {
+        self.err("unexpected token");
+        return try self.mkExpr(.{ .kind = .int_lit, .text = "" });
+      },
+    }
+  }
+};
+
+fn calleeOf(e: *ast.Expr) []const u8 {
+  if (e.kind == .ident) return e.text;
+  return "";
+}
+
