@@ -356,6 +356,28 @@ if ($mi -match "cache (hit|miss)" -and
   Fail "clang-import stdint reachability filtering" "out=$mi bind=$mathText"
 }
 
+# Shared library: export fn -> DLL, then a Shrike exe links against it via -l
+$shlibDll = Join-Path $build "shlib.dll"
+$shlibCache = Join-Path $build "shlibcache"
+if (Test-Path $shlibCache) { Remove-Item -Recurse -Force $shlibCache }
+if (Test-Path $shlibDll) { Remove-Item -Force $shlibDll }
+$dllErr = (& $shrike build "tests\shlib\shlib.sk" --shared -o $shlibDll --clang $zig --cache $shlibCache 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $shlibDll)) {
+  Fail "shared library build/run" "dll build failed: $dllErr"
+} else {
+  $userExe = Join-Path $build "shlib_user.exe"
+  $userCache = Join-Path $build "shlibusercache"
+  if (Test-Path $userCache) { Remove-Item -Recurse -Force $userCache }
+  if (Test-Path $userExe) { Remove-Item -Force $userExe }
+  $uErr = (& $shrike build "tests\shlib_user.sk" -o $userExe --clang $zig -L $build -l shlib --cache $userCache 2>&1 | Out-String)
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $userExe)) {
+    Fail "shared library build/run" "user build failed: $uErr"
+  } else {
+    $actual = (@(& $userExe) -join "`n").Trim()
+    if ($actual -eq "42`n42") { Pass "shared library build/run" } else { Fail "shared library build/run" "actual=[$actual]" }
+  }
+}
+
 Write-Host ""
 Write-Host "passed=$($script:passed) failed=$($script:failed)"
 if ($script:failed -gt 0) { exit 1 }

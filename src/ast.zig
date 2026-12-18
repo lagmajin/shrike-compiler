@@ -140,4 +140,5 @@ pub const Function = struct {
   body: std.ArrayList(*Stmt),
   retTy: Ty,
   is_extern: bool = false,
+  is_export: bool = false,
 };

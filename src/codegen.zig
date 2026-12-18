@@ -751,7 +751,11 @@ const Gen = struct {
     }
 
     const ret_s = try self.llTy(f.retTy);
-    try self.emit("define {s} @{s}(", .{ ret_s, f.name });
+    if (f.is_export) {
+      try self.emit("define dllexport {s} @{s}(", .{ ret_s, f.name });
+    } else {
+      try self.emit("define {s} @{s}(", .{ ret_s, f.name });
+    }
     for (f.params.items, 0..) |p, i| {
       if (i > 0) try self.emit(", ", .{});
       const pt = try self.llTy(p.ty);

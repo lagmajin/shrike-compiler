@@ -1,0 +1,8 @@
+extern fn shlib_add(a: int, b: int) -> int;
+extern fn shlib_mul(a: int, b: int) -> int;
+
+fn main() -> int {
+  print(shlib_add(20, 22));
+  print(shlib_mul(6, 7));
+  return 0;
+}

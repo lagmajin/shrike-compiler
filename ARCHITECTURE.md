@@ -185,6 +185,11 @@ header.h
   ビルドし、Shrike の C リンクに C++ ランタイム依存を持ち込まない。
   C++ ヘッダーの再解析はライブラリ更新時のみで、毎ビルドでは Clang Importer の
   対象 C ヘッダー（と依存ハッシュ）だけを扱う。
+- 共有ライブラリ: `export fn` は codegen で `define dllexport ...` として出力し、
+  `shrike build --shared` はリンクドライバに `-shared` を渡して DLL を生成する。
+  ライブラリビルドでは `main` 必須チェックを免除する（`compileOne` の
+  `allow_no_main`）。export/extern フラグは fnkey のシリアライズに `e{d}x{d}`
+  として含まれ、関数キャッシュキーに反映される。
 - コンパイル全体の結果もコンテンツアドレスでキャッシュする。キーには
   コンパイラバージョン（`COMPILER_VERSION`）を含め、コンパイラ更新時に
   古い IR が再利用されないようにする。

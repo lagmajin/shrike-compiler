@@ -126,7 +126,16 @@ pub const Parser = struct {
 
   fn parseFn(self: *Parser, funcs: *std.ArrayList(ast.Function)) ParseErr!void {
     var is_extern = false;
-    if (self.eatText("extern")) is_extern = true;
+    var is_export = false;
+    while (true) {
+      if (self.eatText("extern")) {
+        is_extern = true;
+      } else if (self.eatText("export")) {
+        is_export = true;
+      } else {
+        break;
+      }
+    }
     if (self.peek().kind != .ident or !std.mem.eql(u8, self.peek().text, "fn")) {
       self.err("expected 'fn'");
       return;
@@ -183,7 +192,7 @@ pub const Parser = struct {
       return;
     }
     const body = try self.parseBlock();
-    try funcs.append(.{ .name = name, .params = params, .body = body, .retTy = retTy, .is_extern = is_extern });
+    try funcs.append(.{ .name = name, .params = params, .body = body, .retTy = retTy, .is_extern = is_extern, .is_export = is_export });
   }
 
   fn parseStruct(self: *Parser) ParseErr!void {

@@ -8,7 +8,7 @@ const cppimport = @import("cppimport.zig");
 const clangimport = @import("clangimport.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.14.0";
+const COMPILER_VERSION = "shrike-0.15.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {
@@ -30,10 +30,11 @@ fn runBuild(
   include_dirs: []const []const u8,
   lib_dirs: []const []const u8,
   libs: []const []const u8,
+  shared: bool,
 ) !bool {
   std.fs.cwd().makePath(cache_dir) catch {};
   const ir_path = try std.fmt.allocPrint(alloc, "{s}/build-{s}.ll", .{ cache_dir, baseName(input_path) });
-  if (!try compileOne(alloc, input_path, ir_path, cache_dir, false, clang_path, include_dirs)) return false;
+  if (!try compileOne(alloc, input_path, ir_path, cache_dir, false, clang_path, include_dirs, shared)) return false;
 
   var out_path: []const u8 = undefined;
   if (output_path) |op| {
@@ -41,7 +42,8 @@ fn runBuild(
   } else {
     const bn = baseName(input_path);
     const stem = if (std.mem.lastIndexOfScalar(u8, bn, '.')) |dot| bn[0..dot] else bn;
-    out_path = try std.fmt.allocPrint(alloc, "{s}/{s}.exe", .{ cache_dir, stem });
+    const ext = if (shared) ".dll" else ".exe";
+    out_path = try std.fmt.allocPrint(alloc, "{s}/{s}{s}", .{ cache_dir, stem, ext });
   }
 
   var driver: []const u8 = "zig";
@@ -54,6 +56,7 @@ fn runBuild(
   try argv.append(driver);
   if (containsIgnoreCase(baseName(driver), "zig")) try argv.append("cc");
   try argv.append(ir_path);
+  if (shared) try argv.append("-shared");
   for (lib_dirs) |d| {
     try argv.append("-L");
     try argv.append(d);
@@ -140,6 +143,7 @@ fn compileOne(
   show_time: bool,
   clang_path: ?[]const u8,
   include_dirs: []const []const u8,
+  allow_no_main: bool,
 ) !bool {
   var clock: ?std.time.Timer = if (show_time) (std.time.Timer.start() catch null) else null;
   var t_lex: u64 = 0;
@@ -257,7 +261,7 @@ fn compileOne(
     had_error = true;
   }
   if (had_error) return false;
-  if (!checked.sigs.contains("main")) {
+  if (!allow_no_main and !checked.sigs.contains("main")) {
     std.debug.print("error: no 'main' function found\n", .{});
     return false;
   }
@@ -361,7 +365,7 @@ fn runServe() !void {
     };
     const out_path = it.next();
     const cache_dir = it.next() orelse DEFAULT_CACHE_DIR;
-    const ok = compileOne(alloc, in_path, out_path, cache_dir, false, null, &.{}) catch false;
+    const ok = compileOne(alloc, in_path, out_path, cache_dir, false, null, &.{}, false) catch false;
     if (ok) {
       try stdout.writeAll("ok\n");
     } else {
@@ -428,6 +432,7 @@ pub fn main() !void {
     var include_dirs = std.ArrayList([]const u8).init(alloc);
     var lib_dirs = std.ArrayList([]const u8).init(alloc);
     var libs = std.ArrayList([]const u8).init(alloc);
+    var shared = false;
     var i: usize = 3;
     while (i < args.len) : (i += 1) {
       if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
@@ -442,6 +447,8 @@ pub fn main() !void {
       } else if (std.mem.eql(u8, args[i], "--cc") and i + 1 < args.len) {
         cc_path = args[i + 1];
         i += 1;
+      } else if (std.mem.eql(u8, args[i], "--shared")) {
+        shared = true;
       } else if ((std.mem.eql(u8, args[i], "-I") or std.mem.eql(u8, args[i], "--include")) and i + 1 < args.len) {
         try include_dirs.append(args[i + 1]);
         i += 1;
@@ -453,7 +460,7 @@ pub fn main() !void {
         i += 1;
       }
     }
-    const ok = try runBuild(alloc, input_path, output_path, cache_dir, clang_path, cc_path, include_dirs.items, lib_dirs.items, libs.items);
+    const ok = try runBuild(alloc, input_path, output_path, cache_dir, clang_path, cc_path, include_dirs.items, lib_dirs.items, libs.items, shared);
     if (!ok) std.process.exit(1);
     return;
   }
@@ -537,6 +544,6 @@ pub fn main() !void {
     }
   }
 
-  const ok = try compileOne(alloc, input_path, output_path, cache_dir, show_time, clang_path, include_dirs.items);
+  const ok = try compileOne(alloc, input_path, output_path, cache_dir, show_time, clang_path, include_dirs.items, false);
   if (!ok) std.process.exit(1);
 }

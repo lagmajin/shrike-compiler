@@ -9,7 +9,7 @@ structDecl := "struct" IDENT "{" (field ";")* "}" [";"]
 field      := IDENT ":" typ
 enumDecl   := "enum" IDENT "{" [enumerator ("," enumerator)* [","]] "}" [";"]
 enumerator := IDENT ["=" ["-"] INT]
-fndef      := ["extern"] "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] block
+fndef      := ("extern" | "export")* "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] block
 externDecl := "extern" "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] ";"
 param      := IDENT ":" typ
 typ        := ["*"...] ("int" | "uint" | "int64" | "uint64" | "float" | "double" | "bool" | "char" | "void") | "[" INT "]" typ   (ポインタは最大7段)
@@ -142,6 +142,12 @@ JSON AST を使って解析する（不透明ハンドル `typedef struct X_T* X
 `installed/x64-windows/{include,lib}` をそのまま指定できる）。
 C++ API のみのライブラリは C++ 側の薄い `extern "C"` ブリッジ（C ヘッダー +
 静的ライブラリ）を介して利用し、Shrike はその C ヘッダーだけを `import` する。
+
+共有ライブラリ: 定義側の関数に `export fn` と付けると Windows では `dllexport`
+として出力される。`shrike build <lib.sk> --shared -o <name>.dll` は `main` の
+無い入力でも DLL としてリンクする。利用側は `extern fn` でシグネチャを宣言し、
+`shrike build ... -L <dir> -l <name>` で DLL（またはインポートライブラリ）を
+リンクする。実行時は DLL を実行ファイルと同じディレクトリか `PATH` に置く。
 
 - C の `int` / `float` / `char` / `void` と、その単一レベルポインタ（`int*` → `*int`、
   `const` 修飾子は無視）に対応（プロトタイプ段階）。ポインタ戻り値も対応。

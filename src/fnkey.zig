@@ -127,7 +127,7 @@ fn writeStmt(alloc: std.mem.Allocator, s: *const ast.Stmt, out: *std.ArrayList(u
 pub fn serializeFunction(alloc: std.mem.Allocator, f: *const ast.Function) ![]const u8 {
   var out = std.ArrayList(u8).init(alloc);
   const w = out.writer();
-  try w.print("fn {s}(", .{f.name});
+  try w.print("fn e{d}x{d} {s}(", .{ @intFromBool(f.is_export), @intFromBool(f.is_extern), f.name });
   for (f.params.items, 0..) |p, i| {
     if (i > 0) try out.append(',');
     try w.print("{s}:{s}", .{ p.name, try ast.tyName(alloc, p.ty) });

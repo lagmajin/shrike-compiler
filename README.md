@@ -28,6 +28,8 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
   `struct` 定義、`enum` 定義、`typedef`（基本型・ポインタ・構造体別名）、配列フィールド/配列引数対応）
 - Clang 連携 Importer（`--clang <zig-or-clang>`）: Clang の JSON AST から
   `struct` / `enum` / `typedef` / 関数宣言を抽出（不透明ハンドル `typedef struct X* H;` 対応）
+- 共有ライブラリ: `export fn` で関数を DLL エクスポートし、`shrike build --shared` で
+  `.dll` を生成、利用側は `extern fn` + `-l` でリンク可能
 - 制御構文（`if` / `else` / `while` / `return` / `break` / `continue`）
 - 式（算術演算子、比較演算子、論理 `&&` / `||`、ビット演算 `&` `|` `^` `<<` `>>` `~`、単項 `-` / `!`、
   明示的キャスト `(uint)x` / `(*void)p` など、関数呼び出し、`print`）
@@ -123,6 +125,24 @@ extern "C" {
   `tests/cpp_bridge/` と `tests/foreign_cpp_bridge.sk` を参照。
   C++ の実体は静的ライブラリ内に隔離され、毎回のビルドで C++ ヘッダーが
   再解析されることはない。
+
+### 共有ライブラリ (DLL)
+
+定義側の関数に `export` を付けると、Windows では `dllexport` として出力される。
+`main` の無いライブラリでも `--shared` で DLL をビルドできる:
+
+```
+# ライブラリ側 (shlib.sk):  export fn shlib_add(...) -> int { ... }
+shrike build tests\shlib\shlib.sk --shared -o build\shlib.dll --clang zig.exe
+
+# 利用側 (shlib_user.sk): extern fn shlib_add(...); して main から呼ぶ
+shrike build tests\shlib_user.sk -o build\shlib_user.exe --clang zig.exe -L build -l shlib
+build\shlib_user.exe
+```
+
+- リンク時は `-L <dir>` と `-l <name>` を使う（`-l shlib` は `shlib.dll` を直接リンクする）。
+- 実行時は DLL を exe と同じディレクトリ、または `PATH` 上に置く。
+- 実例: `tests/shlib/shlib.sk`（DLL）と `tests/shlib_user.sk`（利用側）→ 実行結果 `42,42`。
 
 ### 常駐コンパイラ (`shrike serve`)
 
@@ -227,10 +247,10 @@ zig-out\bin\shrike.exe tests\foreign_handle.sk -o build\fh.ll --clang W:\Compile
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1
 ```
 
-実行・リンク・出力比較（20プログラム）、診断（6件）、関数単位差分コンパイル（4ケース）、
+実行・リンク・出力比較（21プログラム）、診断（6件）、関数単位差分コンパイル（4ケース）、
 C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依存無効化・stdint 到達性）、
-`shrike build` による vcpkg 風 C API ライブラリと C++ ブリッジのビルド/実行、
-常駐モードまでを自動で検証する（計 45 チェック）。
+`shrike build` による vcpkg 風 C API ライブラリ・C++ ブリッジ・共有 DLL のビルド/実行、
+常駐モードまでを自動で検証する（計 46 チェック）。
 
 個別テスト:
 
@@ -277,6 +297,8 @@ C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依�
   `shrike build` して実行 → 実行結果 `4000000001,7.250000`
 - `tests/foreign_cpp_bridge.sk` + `tests/cpp_bridge/`: C++ クラスを `extern "C"` ブリッジで
   包んだ静的ライブラリをリンクして実行 → 実行結果 `15,22,22`
+- `tests/shlib/shlib.sk` + `tests/shlib_user.sk`: `export fn` を `--shared` で DLL にし、
+  `extern fn` 側から `-l shlib` でリンク・実行 → 実行結果 `42,42`
 - `tests/cpp_dep/fastmath.h` + `tests/use_foreign_import.sk`: `import` 文経由の
   外部 C 関数呼び出し → 実行結果 `42,42`、キャッシュ hit も確認済み
 - `tests/incremental/*.sk`: 関数単位の差分コンパイル（ヒット/ミスと
