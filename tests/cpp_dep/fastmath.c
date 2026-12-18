@@ -38,6 +38,8 @@ int fm_arr_sum(const struct FmArr *a) {
   return s;
 }
 
+double fm_scale(double x, double y) { return x * y; }
+
 int fm_vec_sum(const struct FmVec *v) { return v->x + v->y; }
 int fm_point_sum(const FmPoint *p) { return p->a + p->b; }
 int fm_vec_x(FmVecPtr v) { return v->x; }

@@ -1,0 +1,14 @@
+fn avg(a: double, b: double) -> double {
+  return (a + b) / 2.0d;
+}
+
+fn main() -> int {
+  let x = 1.5d;
+  let y = 2.5d;
+  print(avg(x, y));
+  print(x < y);
+  print(-y);
+  let z = 0.0d;
+  print(z);
+  return 0;
+}

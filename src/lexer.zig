@@ -63,6 +63,7 @@ pub fn tokenize(src: []const u8, allocator: std.mem.Allocator) !std.ArrayList(To
       if (i < src.len and src[i] == '.' and i + 1 < src.len and std.ascii.isDigit(src[i + 1])) {
         i += 1;
         while (i < src.len and std.ascii.isDigit(src[i])) i += 1;
+        if (i < src.len and (src[i] == 'd' or src[i] == 'D')) i += 1;
         try toks.append(.{ .kind = .float, .text = src[start..i], .line = l, .col = cc });
         continue;
       }

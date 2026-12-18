@@ -1,6 +1,6 @@
 const std = @import("std");
 
-pub const TyKind = enum { Int, Float, Bool, Char, Void, NullPtr, PtrInt, PtrFloat, PtrBool, PtrChar, PtrVoid, Struct, PtrStruct, Array };
+pub const TyKind = enum { Int, Float, Double, Bool, Char, Void, NullPtr, PtrInt, PtrFloat, PtrDouble, PtrBool, PtrChar, PtrVoid, Struct, PtrStruct, Array };
 
 pub const Ty = struct {
   kind: TyKind,
@@ -25,13 +25,14 @@ pub const Ty = struct {
 
 pub const tyInt = Ty{ .kind = .Int };
 pub const tyFloat = Ty{ .kind = .Float };
+pub const tyDouble = Ty{ .kind = .Double };
 pub const tyBool = Ty{ .kind = .Bool };
 pub const tyChar = Ty{ .kind = .Char };
 pub const tyVoid = Ty{ .kind = .Void };
 
 pub fn isPtr(t: Ty) bool {
   return switch (t.kind) {
-    .PtrInt, .PtrFloat, .PtrBool, .PtrChar, .PtrVoid, .PtrStruct => true,
+    .PtrInt, .PtrFloat, .PtrDouble, .PtrBool, .PtrChar, .PtrVoid, .PtrStruct => true,
     else => false,
   };
 }
@@ -40,6 +41,7 @@ pub fn elemTy(t: Ty) ?Ty {
   return switch (t.kind) {
     .PtrInt => tyInt,
     .PtrFloat => tyFloat,
+    .PtrDouble => tyDouble,
     .PtrBool => tyBool,
     .PtrChar => tyChar,
     .PtrVoid => tyVoid,
@@ -52,6 +54,7 @@ pub fn ptrTo(t: Ty) Ty {
   return switch (t.kind) {
     .Int => Ty{ .kind = .PtrInt },
     .Float => Ty{ .kind = .PtrFloat },
+    .Double => Ty{ .kind = .PtrDouble },
     .Bool => Ty{ .kind = .PtrBool },
     .Char => Ty{ .kind = .PtrChar },
     .Void => Ty{ .kind = .PtrVoid },
@@ -75,7 +78,7 @@ pub fn tyName(alloc: std.mem.Allocator, t: Ty) ![]const u8 {
 
 pub const Op = enum { add, sub, mul, div, mod, eq, ne, lt, le, gt, ge, neg, not, and_, or_, addr, deref };
 
-pub const ExprKind = enum { int_lit, float_lit, bool_lit, char_lit, null_lit, ident, unary, binary, call, struct_lit, field_access, array_lit, index };
+pub const ExprKind = enum { int_lit, float_lit, double_lit, bool_lit, char_lit, null_lit, ident, unary, binary, call, struct_lit, field_access, array_lit, index };
 
 pub const Expr = struct {
   kind: ExprKind,

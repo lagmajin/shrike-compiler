@@ -17,6 +17,9 @@ src/
 tests/
   sample.sk        -- 正常系サンプル
   float.sk         -- float 演算サンプル
+  double.sk        -- double 演算・比較・print サンプル
+  foreign_double.sk -- C の double 関数呼び出しサンプル
+  foreign_include.sk -- #include 付き C ヘッダーの取り込みサンプル
   ops.sk           -- 論理演算・char リテラルサンプル
   arrays.sk        -- 配列リテラル・添字・&a[i] サンプル
   foreign_arrays.sk -- C 構造体の配列フィールド取り込みサンプル
@@ -41,7 +44,8 @@ tests/
     fastmath.h     -- 隔離対象の C ヘッダー
     fastmath.c     -- 隔離対象の C 実装
     handles.h/.c   -- 不透明ハンドル（Vulkan 風 typedef struct X* H）のテスト用
-    bad_double.h   -- 未対応型 (double) の診断テスト用
+    geom_types.h / geom.h / geom.c -- quoted #include のテスト用
+    bad_unsigned.h -- 未対応型 (unsigned) の診断テスト用
 ```
 
 ## データフロー
@@ -84,11 +88,15 @@ header.h
   -> <cc> [-cc] -fsyntax-only -Xclang -ast-dump=json -x c header.h
   -> std.json で AST を走査
        - TypedefDecl  -> typedef 解決表 (全ファイルから収集、__ 始まりは除外)
-       - RecordDecl   -> struct 定義/不透明前方宣言 (対象ヘッダーのみ、union は診断)
+       - RecordDecl   -> struct 定義/不透明前方宣言 (union は診断)
        - EnumDecl     -> enum 値（ConstantExpr.value、暗黙値は自動採番）
        - FunctionDecl -> 戻り値型・ParmVarDecl（対象ヘッダーのみ、static/可変長は除外・診断）
-  -> C の qualType 文字列を Shrike 型へ変換（const/volatile 除去、配列、*、struct/enum/typedef）
+       - 出現した loc.file を依存ファイルとして記録
+  -> C の qualType 文字列を Shrike 型へ変換（const/volatile 除去、配列、*、struct/enum/typedef、
+     double 対応）
   -> bindings.sk を生成し .shrike-cache/clang-<hash>.bind へ保存
+       形式: "#shrike-clang-cache-v2" + "dep <sha256> <path>" 行 + "#bindings" + 本文
+       読み込み時に全依存ファイルの SHA-256 を再検証し、変わっていれば cache miss
 ```
 
 ## フェーズ1の設計判断
@@ -99,8 +107,11 @@ header.h
 - コード生成は LLVM IR テキストの直接出力とし、LLVM ライブラリへのリンクは
   行わない。ネイティブ化は既存の clang (`zig cc`) に委譲する。
 - 型は `struct { kind, name, array_len, elem_kind, elem_name }` で表現する（`Ty`）。
-  プリミティブ・単一レベルポインタ (`PtrInt` 等)・構造体 (`Struct` / `PtrStruct`、
-  名前付き)・固定長配列 (`Array`、要素は1段のみで `elem_kind`/`elem_name` に保持) を表す。
+  プリミティブ (`Int`/`Float`/`Double`/`Bool`/`Char`/`Void`)・単一レベルポインタ
+  (`PtrInt` 等、`PtrDouble` 含む)・構造体 (`Struct` / `PtrStruct`、名前付き)・
+  固定長配列 (`Array`、要素は1段のみで `elem_kind`/`elem_name` に保持) を表す。
+  double リテラルは `1.5d` のように `d`/`D` 接尾辞で表し、codegen では
+  LLVM が受け付ける指数表記 (`1.5e+00`) に整形する。
   LLVM IR ではポインタは opaque `ptr`、構造体はフィールド型を並べたリテラル
   struct 型 (`{ i32, i32 }`)、配列は `[N x T]` として展開する。
 - 配列リテラルは `insertvalue [N x T] undef, ...` の連鎖、添字アクセスは
@@ -155,13 +166,15 @@ header.h
   1. 軽量スキャナ (`cppimport.zig`, 既定): 外部ツール不要で高速。
      `extern "C"`・基本型・ポインタ・`struct`/`enum`/`typedef`・配列に対応。
   2. Clang Importer (`clangimport.zig`, `--clang`): Clang の JSON AST を利用。
-     実ヘッダーに近い構文（不透明ハンドル、typedef 解決、enum 明示値など）を扱える。
-     現状 `double`・`unsigned`/`short`/`long`・`union`・関数ポインタ・可変長引数は
+     実ヘッダーに近い構文（不透明ハンドル、typedef 解決、enum 明示値、quoted #include の型）を扱える。
+     現状 `unsigned`/`short`/`long`・`union`・関数ポインタ・可変長引数は
      未対応で、黙って通さず診断エラーにする。
+     キャッシュは依存ファイル（対象ヘッダーと loc.file に現れた全ファイル）の
+     SHA-256 を記録し、読み込み時に再検証して依存変更を検出する。
      `zig cc` は `-Xclang -ast-dump=json` 時に終了コード非 0 を返すことがあるため、
      stdout が JSON として解釈できれば成功とみなす。
   Phase 4 で Clang Importer を本線（C++ クラス・MSVC ABI・COM 対応）へ拡張する。
-  解析器バージョンは `shrike-cppimport-v6` / `shrike-clangimport-v1`。
+  解析器バージョンは `shrike-cppimport-v6` / `shrike-clangimport-v2`。
 - コンパイルキャッシュは単一ソース前提のファイル単位キャッシュ + 関数単位 IR
   キャッシュ。依存キーには呼び出し先シグネチャ・import ハッシュ・コンパイラ
   バージョンを含める。Phase 3 で複数モジュール・依存グラフ管理・常駐化へ拡張する。
@@ -174,9 +187,9 @@ header.h
 - ブロックごとのスコープは未実装（関数単位スコープ）。
 - `&&` / `||` の短絡評価は未実装。
 - if/else で return が先行する場合の後続文は無視される簡易実装。
-- C インポートは C ABI の基本型宣言 + 単一レベルポインタ + `struct`/`enum`/`typedef` のみ。
-  クラス・テンプレート・COM・複数レベルポインタ・union・関数ポインタ・
-  可変長配列・double は未対応。
+- C インポートは C ABI の基本型宣言 + 単一レベルポインタ + `struct`/`enum`/`typedef` +
+  配列 + `double` のみ。クラス・テンプレート・COM・複数レベルポインタ・union・
+  関数ポインタ・unsigned/short/long・可変長配列は未対応。
 - ポインタ演算、明示的キャスト、多次元配列、配列の値渡し/戻り値、
   RAII は未実装（Phase 2 の残り）。
 - 構造体の関数キャッシュキーには全構造体定義のシリアライズを含める

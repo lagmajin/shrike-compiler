@@ -6,6 +6,26 @@ const VarInfo = struct { reg: []const u8, ty: ast.Ty };
 const Val = struct { s: []const u8, ty: ast.Ty };
 const LoopCtx = struct { brk: []const u8, cont: []const u8 };
 
+fn formatDouble(alloc: std.mem.Allocator, v: f64) ![]const u8 {
+  const raw = try std.fmt.allocPrint(alloc, "{e}", .{v});
+  const epos = std.mem.indexOfScalar(u8, raw, 'e') orelse return raw;
+  var out = std.ArrayList(u8).init(alloc);
+  const mant = raw[0..epos];
+  try out.appendSlice(mant);
+  if (std.mem.indexOfScalar(u8, mant, '.') == null) try out.appendSlice(".0");
+  try out.append('e');
+  var exp = raw[epos + 1 ..];
+  var neg = false;
+  if (exp.len > 0 and (exp[0] == '-' or exp[0] == '+')) {
+    neg = exp[0] == '-';
+    exp = exp[1..];
+  }
+  try out.append(if (neg) '-' else '+');
+  if (exp.len == 1) try out.append('0');
+  try out.appendSlice(exp);
+  return out.toOwnedSlice();
+}
+
 const Gen = struct {
   alloc: std.mem.Allocator,
   body: std.ArrayList(u8),
@@ -40,10 +60,11 @@ const Gen = struct {
     switch (t.kind) {
       .Int => return "i32",
       .Float => return "float",
+      .Double => return "double",
       .Bool => return "i1",
       .Char => return "i8",
       .Void => return "void",
-      .PtrInt, .PtrFloat, .PtrBool, .PtrChar, .PtrVoid, .PtrStruct, .NullPtr => return "ptr",
+      .PtrInt, .PtrFloat, .PtrDouble, .PtrBool, .PtrChar, .PtrVoid, .PtrStruct, .NullPtr => return "ptr",
       .Array => {
         const et = t.elemOf().?;
         const es = try self.llTy(et);
@@ -278,6 +299,10 @@ const Gen = struct {
         const s = try std.fmt.allocPrint(self.alloc, "{d:.6}", .{e.fval});
         return .{ .s = s, .ty = ast.tyFloat };
       },
+      .double_lit => {
+        const s = try formatDouble(self.alloc, e.fval);
+        return .{ .s = s, .ty = ast.tyDouble };
+      },
       .bool_lit => {
         return .{ .s = if (e.bval) "true" else "false", .ty = ast.tyBool };
       },
@@ -330,9 +355,10 @@ const Gen = struct {
         const v = try self.emitExpr(e.operand.?);
         const t = try self.newTmp();
         if (e.op == .neg) {
-          if (v.ty.kind == .Float) {
-            try self.emit("  {s} = fsub float 0.0, {s}\n", .{ t, v.s });
-            return .{ .s = t, .ty = ast.tyFloat };
+          if (v.ty.kind == .Float or v.ty.kind == .Double) {
+            const fp: []const u8 = if (v.ty.kind == .Double) "double" else "float";
+            try self.emit("  {s} = fsub {s} 0.0, {s}\n", .{ t, fp, v.s });
+            return .{ .s = t, .ty = v.ty };
           }
           const vt = try self.llTy(v.ty);
           try self.emit("  {s} = sub {s} 0, {s}\n", .{ t, vt, v.s });
@@ -347,7 +373,8 @@ const Gen = struct {
         const t = try self.newTmp();
         switch (e.op) {
           .add, .sub, .mul, .div, .mod => {
-            if (l.ty.kind == .Float) {
+            if (l.ty.kind == .Float or l.ty.kind == .Double) {
+              const fp: []const u8 = if (l.ty.kind == .Double) "double" else "float";
               const ins: []const u8 = switch (e.op) {
                 .add => "fadd",
                 .sub => "fsub",
@@ -355,8 +382,8 @@ const Gen = struct {
                 .div => "fdiv",
                 else => "frem",
               };
-              try self.emit("  {s} = {s} float {s}, {s}\n", .{ t, ins, l.s, r.s });
-              return .{ .s = t, .ty = ast.tyFloat };
+              try self.emit("  {s} = {s} {s} {s}, {s}\n", .{ t, ins, fp, l.s, r.s });
+              return .{ .s = t, .ty = l.ty };
             }
             const ins: []const u8 = switch (e.op) {
               .add => "add",
@@ -370,7 +397,8 @@ const Gen = struct {
             return .{ .s = t, .ty = l.ty };
           },
           .eq, .ne, .lt, .le, .gt, .ge => {
-            if (l.ty.kind == .Float) {
+            if (l.ty.kind == .Float or l.ty.kind == .Double) {
+              const fp: []const u8 = if (l.ty.kind == .Double) "double" else "float";
               const pred: []const u8 = switch (e.op) {
                 .eq => "oeq",
                 .ne => "one",
@@ -379,7 +407,7 @@ const Gen = struct {
                 .gt => "ogt",
                 else => "oge",
               };
-              try self.emit("  {s} = fcmp {s} float {s}, {s}\n", .{ t, pred, l.s, r.s });
+              try self.emit("  {s} = fcmp {s} {s} {s}, {s}\n", .{ t, pred, fp, l.s, r.s });
             } else if (l.ty.kind == .Bool) {
               const pred: []const u8 = if (e.op == .eq) "eq" else "ne";
               try self.emit("  {s} = icmp {s} i1 {s}, {s}\n", .{ t, pred, l.s, r.s });
@@ -467,7 +495,10 @@ const Gen = struct {
           const id = self.fmt;
           self.fmt += 1;
           const gname = try self.fmtName(id);
-          if (v.ty.kind == .Float) {
+          if (v.ty.kind == .Double) {
+            try self.emitGlobal("  {s} = private unnamed_addr constant [6 x i8] c\"%.6f\\0A\\00\"\n", .{gname});
+            try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, double {s})\n", .{ self.prefix, id, gname, v.s });
+          } else if (v.ty.kind == .Float) {
             const dbl = try self.newTmp();
             try self.emit("  {s} = fpext float {s} to double\n", .{ dbl, v.s });
             try self.emitGlobal("  {s} = private unnamed_addr constant [6 x i8] c\"%.6f\\0A\\00\"\n", .{gname});
@@ -574,6 +605,8 @@ const Gen = struct {
         try self.emit("  ret void\n", .{});
       } else if (f.retTy.kind == .Float) {
         try self.emit("  ret float 0.0\n", .{});
+      } else if (f.retTy.kind == .Double) {
+        try self.emit("  ret double 0.0\n", .{});
       } else if (f.retTy.kind == .Bool) {
         try self.emit("  ret i1 false\n", .{});
       } else if (f.retTy.kind == .Char) {

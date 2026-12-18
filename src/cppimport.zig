@@ -26,6 +26,7 @@ fn isIdentChar(c: u8) bool {
 fn mapType(name: []const u8) ?[]const u8 {
   if (std.mem.eql(u8, name, "int")) return "int";
   if (std.mem.eql(u8, name, "float")) return "float";
+  if (std.mem.eql(u8, name, "double")) return "double";
   if (std.mem.eql(u8, name, "char")) return "char";
   if (std.mem.eql(u8, name, "void")) return "void";
   return null;

@@ -1,0 +1,6 @@
+import "cpp_dep/fastmath.h";
+
+fn main() -> int {
+  print(fm_scale(2.0d, 3.5d));
+  return 0;
+}

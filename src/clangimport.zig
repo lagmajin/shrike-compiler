@@ -39,6 +39,7 @@ const Ctx = struct {
   enums: std.StringHashMap(EnumInfo),
   type_order: std.ArrayList(TypeOrder),
   funcs: std.ArrayList(FuncInfo),
+  deps: std.StringHashMap(void),
   header_abs: []const u8,
 
   fn err(self: *Ctx, msg: []const u8) void {
@@ -47,6 +48,11 @@ const Ctx = struct {
   fn errFmt(self: *Ctx, comptime fmt: []const u8, args: anytype) void {
     const s = std.fmt.allocPrint(self.alloc, fmt, args) catch return;
     self.errors.append(s) catch {};
+  }
+  fn recordDep(self: *Ctx, path: []const u8) void {
+    if (path.len == 0) return;
+    const resolved = std.fs.cwd().realpathAlloc(self.alloc, path) catch path;
+    self.deps.put(resolved, {}) catch {};
   }
 };
 
@@ -198,8 +204,10 @@ fn convertType(ctx: *Ctx, raw_in: []const u8, depth: usize) !?[]const u8 {
     base = "char";
   } else if (std.mem.eql(u8, s, "void")) {
     base = "void";
-  } else if (std.mem.eql(u8, s, "double") or std.mem.eql(u8, s, "long double")) {
-    ctx.err("C 'double' is not supported yet");
+  } else if (std.mem.eql(u8, s, "double")) {
+    base = "double";
+  } else if (std.mem.eql(u8, s, "long double")) {
+    ctx.err("C 'long double' is not supported");
     return null;
   } else {
     ctx.errFmt("unsupported C type '{s}'", .{raw_in});
@@ -279,6 +287,9 @@ fn collectFunc(ctx: *Ctx, obj: std.json.ObjectMap) !void {
 fn collectDecl(ctx: *Ctx, node: std.json.Value) anyerror!void {
   switch (node) {
     .object => |obj| {
+      if (getObj(obj, "loc")) |loc| {
+        if (getStr(loc, "file")) |f| ctx.recordDep(f);
+      }
       const kind = getStr(obj, "kind") orelse return;
       if (std.mem.eql(u8, kind, "TranslationUnitDecl") or std.mem.eql(u8, kind, "LinkageSpecDecl") or
         std.mem.eql(u8, kind, "NamespaceDecl"))
@@ -426,6 +437,41 @@ fn emitBindings(ctx: *Ctx, out: *std.ArrayList(u8)) !void {
   }
 }
 
+fn sha256Hex(alloc: std.mem.Allocator, data: []const u8) ![]const u8 {
+  var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+  hasher.update(data);
+  var digest: [32]u8 = undefined;
+  hasher.final(&digest);
+  const hex = std.fmt.bytesToHex(digest, .lower);
+  return try alloc.dupe(u8, &hex);
+}
+
+fn validateCache(alloc: std.mem.Allocator, cached: []const u8) !?[]const u8 {
+  const marker = "#bindings\n";
+  const idx = std.mem.indexOf(u8, cached, marker) orelse return null;
+  const head = cached[0..idx];
+  var it = std.mem.splitScalar(u8, head, '\n');
+  var first = true;
+  while (it.next()) |line| {
+    if (first) {
+      first = false;
+      if (!std.mem.eql(u8, line, "#shrike-clang-cache-v2")) return null;
+      continue;
+    }
+    if (line.len == 0) continue;
+    if (!std.mem.startsWith(u8, line, "dep ")) return null;
+    const rest = line[4..];
+    if (rest.len < 66) return null;
+    const expect_hash = rest[0..64];
+    if (rest[64] != ' ') return null;
+    const path = rest[65..];
+    const data = std.fs.cwd().readFileAlloc(alloc, path, 64 * 1024 * 1024) catch return null;
+    const actual = try sha256Hex(alloc, data);
+    if (!std.mem.eql(u8, actual, expect_hash)) return null;
+  }
+  return cached[idx + marker.len ..];
+}
+
 pub fn importHeaderClang(
   alloc: std.mem.Allocator,
   header_path: []const u8,
@@ -433,7 +479,7 @@ pub fn importHeaderClang(
   cache_dir: []const u8,
   cc_cmd: []const []const u8,
 ) !cppimport.ImportResult {
-  const version = "shrike-clangimport-v1";
+  const version = "shrike-clangimport-v2";
   var hasher = std.crypto.hash.sha2.Sha256.init(.{});
   hasher.update(version);
   hasher.update(header_text);
@@ -446,12 +492,14 @@ pub fn importHeaderClang(
   const cache_path = try std.fmt.allocPrint(alloc, "{s}/clang-{s}.bind", .{ cache_dir, hash });
 
   if (std.fs.cwd().readFileAlloc(alloc, cache_path, 16 * 1024 * 1024)) |cached| {
-    return .{
-      .bindings = cached,
-      .cache_hit = true,
-      .hash = hash,
-      .errors = std.ArrayList([]const u8).init(alloc),
-    };
+    if (try validateCache(alloc, cached)) |bindings| {
+      return .{
+        .bindings = bindings,
+        .cache_hit = true,
+        .hash = hash,
+        .errors = std.ArrayList([]const u8).init(alloc),
+      };
+    }
   } else |_| {}
 
   var errors = std.ArrayList([]const u8).init(alloc);
@@ -495,8 +543,10 @@ pub fn importHeaderClang(
     .enums = std.StringHashMap(EnumInfo).init(alloc),
     .type_order = std.ArrayList(TypeOrder).init(alloc),
     .funcs = std.ArrayList(FuncInfo).init(alloc),
+    .deps = std.StringHashMap(void).init(alloc),
     .header_abs = header_abs,
   };
+  ctx.recordDep(header_abs);
 
   const parsed = std.json.parseFromSlice(std.json.Value, alloc, run.stdout, .{}) catch |e| {
     try ctx.errors.append(try std.fmt.allocPrint(alloc, "failed to parse clang JSON: {s}", .{@errorName(e)}));
@@ -509,8 +559,18 @@ pub fn importHeaderClang(
   try emitBindings(&ctx, &out);
 
   if (ctx.errors.items.len == 0) {
+    var cache_buf = std.ArrayList(u8).init(alloc);
+    try cache_buf.appendSlice("#shrike-clang-cache-v2\n");
+    var dit = ctx.deps.keyIterator();
+    while (dit.next()) |p| {
+      const data = std.fs.cwd().readFileAlloc(alloc, p.*, 64 * 1024 * 1024) catch continue;
+      const h = try sha256Hex(alloc, data);
+      try cache_buf.writer().print("dep {s} {s}\n", .{ h, p.* });
+    }
+    try cache_buf.appendSlice("#bindings\n");
+    try cache_buf.appendSlice(out.items);
     if (std.fs.cwd().createFile(cache_path, .{})) |f| {
-      f.writeAll(out.items) catch {};
+      f.writeAll(cache_buf.items) catch {};
       f.close();
     } else |_| {}
   }

@@ -56,6 +56,8 @@ $fastmathC = Join-Path $root "tests\cpp_dep\fastmath.c"
 
 Invoke-ProgramTest "sample" "tests\sample.sk" "42`n0`n1`n2`n1"
 Invoke-ProgramTest "float" "tests\float.sk" "3.750000`n1`n1"
+Invoke-ProgramTest "double" "tests\double.sk" "2.000000`n1`n-2.500000`n0.000000"
+Invoke-ProgramTest "foreign_double" "tests\foreign_double.sk" "7.000000" $fastmathC
 Invoke-ProgramTest "ops" "tests\ops.sk" "1`n1`n0`n1"
 Invoke-ProgramTest "arrays" "tests\arrays.sk" "10`n30`n5`n99`n11`n145"
 Invoke-ProgramTest "foreign_arrays" "tests\foreign_arrays.sk" "10`n20`n28" $fastmathC
@@ -117,7 +119,8 @@ if ($ci1 -match "cache miss" -and $ci2 -match "cache hit" -and
     $bindText -match [regex]::Escape("struct FmArr {") -and
     $bindText -match [regex]::Escape("v: [4]int;") -and
     $bindText -match [regex]::Escape("extern fn fm_vec_sum(v: *FmVec) -> int;") -and
-    $bindText -match [regex]::Escape("extern fn fm_status(m: int) -> int;")) {
+    $bindText -match [regex]::Escape("extern fn fm_status(m: int) -> int;") -and
+    $bindText -match [regex]::Escape("extern fn fm_scale(x: double, y: double) -> double;")) {
   Pass "clang-import fastmath bindings + cache"
 } else {
   Fail "clang-import fastmath bindings + cache" "first=$ci1 second=$ci2 bind=$bindText"
@@ -165,11 +168,58 @@ if ($LASTEXITCODE -eq 0) {
 }
 
 # Unsupported C type must be diagnosed, not miscompiled
-$badErr = (& $shrike import "tests\cpp_dep\bad_double.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
-if ($LASTEXITCODE -ne 0 -and $badErr -match "double") {
+$badErr = (& $shrike import "tests\cpp_dep\bad_unsigned.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0 -and $badErr -match "unsigned") {
   Pass "clang-import unsupported type diagnostic"
 } else {
   Fail "clang-import unsupported type diagnostic" "exit=$LASTEXITCODE out=$badErr"
+}
+
+# Clang importer: #include handling and dependency-aware cache invalidation
+$incDir = Join-Path $build "include_test"
+if (Test-Path $incDir) { Remove-Item -Recurse -Force $incDir }
+New-Item -ItemType Directory -Force -Path $incDir | Out-Null
+$typesH = Join-Path $incDir "types.h"
+$apiH = Join-Path $incDir "api.h"
+Set-Content -Path $typesH -Encoding ASCII -Value @(
+  'struct IncPt { int x; int y; };',
+  'enum IncKind { INC_A = 1, INC_B = 2 };'
+)
+Set-Content -Path $apiH -Encoding ASCII -Value @(
+  '#include "types.h"',
+  'int inc_sum(const struct IncPt *p);',
+  'enum IncKind inc_kind(void);'
+)
+$incCache2 = Join-Path $build "inccache2"
+if (Test-Path $incCache2) { Remove-Item -Recurse -Force $incCache2 }
+$i1 = (& $shrike import $apiH --clang $zig --cache $incCache2 2>&1 | Out-String)
+$i2 = (& $shrike import $apiH --clang $zig --cache $incCache2 2>&1 | Out-String)
+Set-Content -Path $typesH -Encoding ASCII -Value @(
+  'struct IncPt { int x; int y; int z; };',
+  'enum IncKind { INC_A = 1, INC_B = 2 };'
+)
+$i3 = (& $shrike import $apiH --clang $zig --cache $incCache2 2>&1 | Out-String)
+if ($i1 -match "cache miss" -and $i2 -match "cache hit" -and $i3 -match "cache miss" -and $i3 -match "z: int") {
+  Pass "clang-import include + dependency cache invalidation"
+} else {
+  Fail "clang-import include + dependency cache invalidation" "i1=$i1 i2=$i2 i3=$i3"
+}
+
+# Header with include used in a program via --clang
+$ill = Join-Path $build "foreign_include.ll"
+$iexe = Join-Path $build "foreign_include.exe"
+$geomC = Join-Path $root "tests\cpp_dep\geom.c"
+& $shrike "tests\foreign_include.sk" -o $ill --cache $clangCache --clang $zig 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  & $zig cc $ill $geomC -o $iexe 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $actual = (@(& $iexe) -join "`n").Trim()
+    if ($actual -eq "42`n2`n2") { Pass "include header link/run" } else { Fail "include header link/run" "actual=[$actual]" }
+  } else {
+    Fail "include header link/run" "link failed"
+  }
+} else {
+  Fail "include header link/run" "compile failed"
 }
 
 # Persistent serve mode

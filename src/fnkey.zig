@@ -6,6 +6,7 @@ fn writeExpr(alloc: std.mem.Allocator, e: *const ast.Expr, out: *std.ArrayList(u
   switch (e.kind) {
     .int_lit => try w.print("i{d};", .{e.ival}),
     .float_lit => try w.print("f{x};", .{@as(u64, @bitCast(e.fval))}),
+    .double_lit => try w.print("d{x};", .{@as(u64, @bitCast(e.fval))}),
     .bool_lit => try w.print("b{d};", .{@as(u8, if (e.bval) 1 else 0)}),
     .char_lit => try w.print("c{d};", .{e.ival}),
     .null_lit => try out.appendSlice("null;"),

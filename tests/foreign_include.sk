@@ -1,0 +1,9 @@
+import "cpp_dep/geom.h";
+
+fn main() -> int {
+  let p = GeomPoint { x: 12, y: 30 };
+  print(geom_point_sum(&p));
+  print(geom_kind());
+  print(GeomKind.GEOM_RECT);
+  return 0;
+}

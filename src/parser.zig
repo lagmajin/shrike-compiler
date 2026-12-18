@@ -300,6 +300,8 @@ pub const Parser = struct {
       base = ast.tyInt;
     } else if (std.mem.eql(u8, t, "float")) {
       base = ast.tyFloat;
+    } else if (std.mem.eql(u8, t, "double")) {
+      base = ast.tyDouble;
     } else if (std.mem.eql(u8, t, "bool")) {
       base = ast.tyBool;
     } else if (std.mem.eql(u8, t, "char")) {
@@ -594,6 +596,11 @@ pub const Parser = struct {
       },
       .float => {
         _ = self.advance();
+        if (t.text.len > 0 and (t.text[t.text.len - 1] == 'd' or t.text[t.text.len - 1] == 'D')) {
+          const body = t.text[0 .. t.text.len - 1];
+          const v = std.fmt.parseFloat(f64, body) catch 0;
+          return try self.mkExpr(.{ .kind = .double_lit, .text = body, .fval = v });
+        }
         const v = std.fmt.parseFloat(f64, t.text) catch 0;
         return try self.mkExpr(.{ .kind = .float_lit, .text = t.text, .fval = v });
       },

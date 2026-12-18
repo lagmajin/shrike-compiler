@@ -21,7 +21,8 @@ C ヘッダーのポインタ引数・戻り値取り込み（`const` 修飾子�
 自動デリファレンス・値渡し/戻り値・ネスト構造体、
 `enum` 宣言と `Name.Member` 参照（C ヘッダーの `enum` / `typedef enum` 取り込み含む）、
 固定長配列 `[N]T`・配列リテラル・添字読み書き・`&a[i]`・配列フィールド（C ヘッダー含む）、
-`null` リテラル・`let` 型注釈・ポインタと `null` の比較、`break` / `continue`（ネスト while 対応）。
+`null` リテラル・`let` 型注釈・ポインタと `null` の比較、`break` / `continue`（ネスト while 対応）、
+`double` 型（`1.5d` リテラル、C の double 相互運用）。
 多次元配列・複数レベルポインタ・RAII はこれから。
 
 ## Phase 3: 高速コンパイル基盤
@@ -44,7 +45,8 @@ C ヘッダーのポインタ引数・戻り値取り込み（`const` 修飾子�
 プロトタイプ実装済み: `shrike import` による C ヘッダー隔離解析（軽量スキャナ）、
 `extern fn` バインディング生成、コンテンツアドレスキャッシュ、
 診断エラー（未対応型/ポインタ引数）。さらに `--clang` で Clang の JSON AST を
-使う Importer を追加（struct/enum/typedef/配列/不透明ハンドル/関数宣言、
+使う Importer を追加（struct/enum/typedef/配列/不透明ハンドル/関数宣言/double、
+quoted #include の型収集、依存ヘッダーのハッシュ検証付きキャッシュ、
 `zig cc -Xclang -ast-dump=json` を利用）。C++ クラス・MSVC ABI・COM・
 ラッパー生成・Vulkan/DX12 実ヘッダーの完全対応はこれから。
 

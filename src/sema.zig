@@ -66,6 +66,7 @@ const Analyzer = struct {
     switch (e.kind) {
       .int_lit => return ast.tyInt,
       .float_lit => return ast.tyFloat,
+      .double_lit => return ast.tyDouble,
       .bool_lit => return ast.tyBool,
       .char_lit => return ast.tyChar,
       .null_lit => return .{ .kind = .NullPtr },
@@ -100,8 +101,8 @@ const Analyzer = struct {
         }
         const t = try self.checkExpr(e.operand.?);
         if (e.op == .neg) {
-          if (t.kind != .Int and t.kind != .Float) {
-            self.err("unary '-' requires int or float");
+          if (t.kind != .Int and t.kind != .Float and t.kind != .Double) {
+            self.err("unary '-' requires int, float, or double");
             return ast.tyInt;
           }
           return t;
@@ -117,7 +118,7 @@ const Analyzer = struct {
         const rt = try self.checkExpr(e.rhs.?);
         switch (e.op) {
           .add, .sub, .mul, .div, .mod => {
-            if (!lt.eql(rt) or (lt.kind != .Int and lt.kind != .Float)) {
+            if (!lt.eql(rt) or (lt.kind != .Int and lt.kind != .Float and lt.kind != .Double)) {
               self.err("arithmetic operands must have the same numeric type");
               return lt;
             }
@@ -134,8 +135,8 @@ const Analyzer = struct {
             return ast.tyBool;
           },
           .lt, .le, .gt, .ge => {
-            if (!lt.eql(rt) or (lt.kind != .Int and lt.kind != .Float)) {
-              self.err("ordering comparison requires int or float operands of the same type");
+            if (!lt.eql(rt) or (lt.kind != .Int and lt.kind != .Float and lt.kind != .Double)) {
+              self.err("ordering comparison requires int, float, or double operands of the same type");
             }
             return ast.tyBool;
           },
@@ -155,8 +156,8 @@ const Analyzer = struct {
             return ast.tyVoid;
           }
           const at = try self.checkExpr(e.args.items[0]);
-          if (at.kind != .Int and at.kind != .Float and at.kind != .Bool) {
-            self.err("print argument must be int, float, or bool");
+          if (at.kind != .Int and at.kind != .Float and at.kind != .Double and at.kind != .Bool) {
+            self.err("print argument must be int, float, double, or bool");
           }
           return ast.tyVoid;
         }

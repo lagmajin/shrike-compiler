@@ -12,8 +12,8 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 
 ## 対応言語機能（Phase 1）
 
-- 静的型付け（int, float, bool, char, void）
-- リテラル（整数 / 浮動小数点 / bool / char）
+- 静的型付け（int, float, double, bool, char, void）
+- リテラル（整数 / 浮動小数点 / `d` 付き double リテラル `1.5d` / bool / char）
 - 変数（`let` による宣言と代入）
 - 関数（パラメータと戻り値型 `->`）、外部 C 関数の `extern fn` 宣言
 - 単一レベルのポインタ型（`*int` など）、`&x` / `*p`、`*p = e` 代入
@@ -36,7 +36,7 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 - 複数レベルのポインタ（`**int`）、ポインタ演算、明示的キャスト
 - 多次元配列、配列へのポインタ（`*[4]int`）、配列の値渡し/戻り値（要素ポインタは可）
 - 参照 / RAII
-- C ヘッダーの未対応構文（`union`・関数ポインタ・`double`・可変長配列など）
+- C ヘッダーの未対応構文（`union`・関数ポインタ・`unsigned`/`short`/`long`・可変長配列など）
 - 自己参照構造体の値メンバ（再帰的な構造体はポインタ経由のみ未実装）
 - テンプレート / ジェネリクス
 - モジュール / 名前空間
@@ -125,16 +125,18 @@ zig-out\bin\shrike.exe import tests\cpp_dep\fastmath.h --clang W:\Compiler\zig\z
 zig-out\bin\shrike.exe tests\foreign_handle.sk -o build\fh.ll --clang W:\Compiler\zig\zig-x86_64-windows-0.14.1\zig.exe
 ```
 
-- 対応: 基本型（int/float/char/void）、単一レベルポインタ、`struct`、`enum`（明示値含む）、
+- 対応: 基本型（int/float/double/char/void）、単一レベルポインタ、`struct`、`enum`（明示値含む）、
   `typedef`（基本型・ポインタ・構造体・enum）、配列フィールド、不透明ハンドル
-  （`typedef struct X_T *X;` → `struct X_T {}` と `*X_T`）、関数宣言。
-- 未対応（診断エラー）: `double`、`unsigned`/`short`/`long`、`union`、関数ポインタ、
-  可変長引数（`...`）、複数レベルポインタ、ヘッダーが `#include` する先の struct/enum 定義
-  （typedef は解決する）。
+  （`typedef struct X_T *X;` → `struct X_T {}` と `*X_T`）、関数宣言、
+  `#include` されたヘッダーの型定義（quoted include から収集）。
+- 未対応（診断エラー）: `unsigned`/`short`/`long`、`union`、関数ポインタ、
+  可変長引数（`...`）、複数レベルポインタ。
 - バインディングでは typedef 名は解決済みの型に展開される（Shrike に typedef は無い）。
   不透明ハンドルは `struct X_T {}` + `*X_T` として使う。
-- 解析結果は `shrike-clangimport-v1` + ヘッダー内容の SHA-256 で
-  `.shrike-cache/clang-<hash>.bind` にキャッシュする。
+- 解析結果は `shrike-clangimport-v2` + ヘッダー内容の SHA-256 で
+  `.shrike-cache/clang-<hash>.bind` にキャッシュする。キャッシュには対象ヘッダーと
+  `#include` された全ファイルの SHA-256 を依存情報として記録し、読み込み時に
+  再検証する。依存ヘッダーが変更されれば自動的に cache miss になる。
 - 注意: `zig cc` に `-Xclang -ast-dump=json` を渡すと JSON は正しく出力されるが
   オブジェクト未生成のため終了コードが非 0 になることがある。実装では stdout が
   JSON として解釈できれば成功として扱う。
@@ -173,6 +175,9 @@ C ヘッダー import キャッシュ、常駐モードまでを自動で検証�
 個別テスト:
 
 - `tests/sample.sk`: 関数・while・if/else・print → 実行結果 `42,0,1,2,1`
+- `tests/double.sk`: double 演算・比較・print → 実行結果 `2.000000,1,-2.500000,0.000000`
+- `tests/foreign_double.sk`: C の `double` 関数呼び出し (`fm_scale`) → 実行結果 `7.000000`
+- `tests/foreign_include.sk`: `#include` を含む C ヘッダーを `--clang` で取り込み → 実行結果 `42,2,2`
 - `tests/float.sk`: float 演算 → 実行結果 `3.750000,1,1`
 - `tests/ops.sk`: `&&` / `||` / char リテラル → 実行結果 `1,1,0,1`
 - `tests/arrays.sk`: 配列リテラル・添字読み書き・`&a[i]`・ループ集計 → 実行結果 `10,30,5,99,11,145`

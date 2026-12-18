@@ -12,7 +12,7 @@ enumerator := IDENT ["=" ["-"] INT]
 fndef      := ["extern"] "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] block
 externDecl := "extern" "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] ";"
 param      := IDENT ":" typ
-typ        := ["*"] ("int" | "float" | "bool" | "char" | "void") | "[" INT "]" typ
+typ        := ["*"] ("int" | "float" | "double" | "bool" | "char" | "void") | "[" INT "]" typ
 block      := "{" stmt* "}"
 stmt       := letStmt | assignStmt | ifStmt | whileStmt | returnStmt | breakStmt | continueStmt | exprStmt
 letStmt    := "let" IDENT [":" typ] "=" expr ";"
@@ -31,7 +31,7 @@ additive   := multiplicative (("+"|"-") multiplicative)*
 multiplicative := unary (("*"|"/"|"%") unary)*
 unary      := "-" unary | "!" unary | "&" unary | "*" unary | postfix
 postfix    := primary ("(" [expr ("," expr)*] ")" | "." IDENT | "[" expr "]")*
-primary    := INT | FLOAT | BOOL | CHAR | "null" | IDENT | IDENT "{" [IDENT ":" expr ("," IDENT ":" expr)*] "}" | "[" [expr ("," expr)*] "]" | "(" expr ")"
+primary    := INT | FLOAT | DOUBLE | BOOL | CHAR | "null" | IDENT | IDENT "{" [IDENT ":" expr ("," IDENT ":" expr)*] "}" | "[" [expr ("," expr)*] "]" | "(" expr ")"
 ```
 
 ## 型
@@ -40,18 +40,19 @@ primary    := INT | FLOAT | BOOL | CHAR | "null" | IDENT | IDENT "{" [IDENT ":" 
 |---|---|
 | int | 32ビット符号付き整数 |
 | float | 32ビット浮動小数点 |
+| double | 64ビット浮動小数点（リテラルは `1.5d` のように `d`/`D` 接尾辞） |
 | bool | 論理値 |
 | char | 8ビット符号なし整数 |
 | void | 値なし戻り値 |
 
 ## 型規則
 
-- リテラル `1`, `1.5`, `true`, `'a'` の型はそれぞれ int, float, bool, char。
-- `+ - * / %`: 同型同士のみ可。int 同士なら int、float 同士なら float。
-  `/` と `%` は int 同士の場合のみ int のまま（int 除算 / 剰余）、float 同士なら float。
-- 比較演算子（`== != < <= > >=`）: 同型（int/int, float/float, bool/bool のうち
+- リテラル `1`, `1.5`, `1.5d`, `true`, `'a'` の型はそれぞれ int, float, double, bool, char。
+- `+ - * / %`: 同型同士のみ可。int 同士なら int、float 同士なら float、double 同士なら double。
+  `/` と `%` は int 同士の場合のみ int のまま（int 除算 / 剰余）、float/double 同士なら浮動小数点演算。
+- 比較演算子（`== != < <= > >=`）: 同型（int/int, float/float, double/double, bool/bool のうち
   `==`/`!=` のみ bool 同士可）のとき bool を返す。
-- 単項 `-`: int または float に対して可。結果は元の型。
+- 単項 `-`: int / float / double に対して可。結果は元の型。
 - 単項 `!`: bool に対して可。結果は bool。
 - 代入 `x = e;`: x は宣言済みで、`e` の型は x の型と一致しなければならない。
 - `if` / `while` の条件式は bool 型でなければならない。
@@ -116,12 +117,12 @@ JSON AST を使って解析する（不透明ハンドル `typedef struct X_T* X
   （`= 5` や `= -1` の整数値に対応、式による値指定は未対応）。
 - 構造体フィールドの配列（`int v[4];` → `v: [4]int;`）と、配列引数
   （`int v[4]` → ポインタ `*int` に減衰）に対応する。
-- Clang Importer では基本型（int/float/char/void）、ポインタ、struct、enum、
+- Clang Importer では基本型（int/float/double/char/void）、ポインタ、struct、enum、
   typedef（基本型・ポインタ・構造体・enum）、配列フィールド、不透明ハンドル、
-  関数宣言に対応する。typedef 名は解決済みの型に展開され、不透明ハンドルは
-  `struct X_T {}` + `*X_T` として参照する。
-- 参照 / 複数レベルポインタ / `union` / 関数ポインタ / `double` / `unsigned`・
-  `short`・`long` / 可変長引数などは未対応で、ミスコンパイルせず診断エラーで失敗する。
+  関数宣言、`#include` 経由の型定義に対応する。typedef 名は解決済みの型に展開され、
+  不透明ハンドルは `struct X_T {}` + `*X_T` として参照する。
+- 参照 / 複数レベルポインタ / `union` / 関数ポインタ / `unsigned`・`short`・`long` /
+  可変長引数などは未対応で、ミスコンパイルせず診断エラーで失敗する。
 - ヘッダー解析結果は「コンパイラバージョン + ヘッダー内容」の SHA-256 を
   キーに `.shrike-cache/` へキャッシュされ、変更がなければ再解析を省略する。
 - コンパイル結果（IR）も「コンパイラバージョン + ソース + 取り込んだ
