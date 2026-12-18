@@ -1,0 +1,7 @@
+fn main() -> int {
+  if (true) {
+    let z: int = 7;
+  }
+  print(z);
+  return 0;
+}

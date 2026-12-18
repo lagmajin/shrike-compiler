@@ -1,0 +1,27 @@
+fn main() -> int {
+  let x: int = 1;
+  print(x);
+
+  if (true) {
+    let x: int = 2;
+    print(x);
+  }
+  print(x);
+
+  if (true) { let a: int = 1; print(a); }
+  if (true) { let a: int = 2; print(a); }
+
+  let i: int = 99;
+  for (let i = 0; i < 3; i = i + 1) {
+    print(i);
+  }
+  print(i);
+
+  let y: int = 5;
+  while (false) {
+    let y: int = 7;
+    print(y);
+  }
+  print(y);
+  return 0;
+}

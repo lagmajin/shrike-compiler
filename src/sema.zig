@@ -98,12 +98,40 @@ const Analyzer = struct {
   structs: *const std.StringHashMap(StructInfo),
   enums: *const std.StringHashMap(EnumInfo),
   vars: *std.StringHashMap(ast.Ty),
+  scopes: std.ArrayList(std.StringHashMap(ast.Ty)),
   errors: *std.ArrayList([]const u8),
   curFn: *const ast.Function,
   loop_depth: usize = 0,
 
   fn err(self: *Analyzer, msg: []const u8) void {
     self.errors.append(msg) catch {};
+  }
+
+  fn lookupVar(self: *Analyzer, name: []const u8) ?ast.Ty {
+    var i = self.scopes.items.len;
+    while (i > 0) {
+      i -= 1;
+      if (self.scopes.items[i].get(name)) |t| return t;
+    }
+    return null;
+  }
+
+  fn inCurrentScope(self: *Analyzer, name: []const u8) bool {
+    if (self.scopes.items.len == 0) return false;
+    return self.scopes.items[self.scopes.items.len - 1].contains(name);
+  }
+
+  fn defineVar(self: *Analyzer, name: []const u8, ty: ast.Ty) !void {
+    try self.scopes.items[self.scopes.items.len - 1].put(name, ty);
+    try self.vars.put(name, ty);
+  }
+
+  fn pushScope(self: *Analyzer) !void {
+    try self.scopes.append(std.StringHashMap(ast.Ty).init(self.alloc));
+  }
+
+  fn popScope(self: *Analyzer) void {
+    _ = self.scopes.pop();
   }
 
   fn checkExpr(self: *Analyzer, e: *ast.Expr) anyerror!ast.Ty {
@@ -134,7 +162,7 @@ const Analyzer = struct {
       .string_lit => return .{ .kind = .Char, .ptr_depth = 1 },
       .null_lit => return .{ .kind = .NullPtr },
       .ident => {
-        if (self.vars.get(e.text)) |t| return t;
+        if (self.lookupVar(e.text)) |t| return t;
         self.err("undefined variable");
         return ast.tyInt;
       },
@@ -391,6 +419,8 @@ const Analyzer = struct {
   }
 
   fn checkStmtList(self: *Analyzer, stmts: []*ast.Stmt) anyerror!void {
+    try self.pushScope();
+    defer self.popScope();
     for (stmts) |s| {
       try self.checkStmt(s);
     }
@@ -407,8 +437,9 @@ const Analyzer = struct {
         } else {
           var_ty = try self.checkExpr(s.value.?);
         }
-        if (self.vars.contains(s.name)) self.err("redefinition of variable");
-        try self.vars.put(s.name, var_ty);
+        s.ty = var_ty;
+        if (self.inCurrentScope(s.name)) self.err("redefinition of variable");
+        try self.defineVar(s.name, var_ty);
       },
       .assign => {
         if (s.target) |tgt| {
@@ -417,7 +448,7 @@ const Analyzer = struct {
           if (!typesAssignable(vt, t)) self.err("assignment type mismatch");
           return;
         }
-        const vt = self.vars.get(s.name) orelse {
+        const vt = self.lookupVar(s.name) orelse {
           self.err("assignment to undeclared variable");
           return;
         };
@@ -438,6 +469,8 @@ const Analyzer = struct {
         self.loop_depth -= 1;
       },
       .for_ => {
+        try self.pushScope();
+        defer self.popScope();
         if (s.init_stmt) |init| try self.checkStmt(init);
         if (s.cond) |c| {
           const ct = try self.checkExpr(c);
@@ -529,15 +562,20 @@ pub fn analyze(
 
   for (funcs.items) |*f| {
     var vars = std.StringHashMap(ast.Ty).init(alloc);
+    var fn_scope = std.StringHashMap(ast.Ty).init(alloc);
     for (f.params.items) |p| {
       try vars.put(p.name, p.ty);
+      try fn_scope.put(p.name, p.ty);
     }
+    var scopes = std.ArrayList(std.StringHashMap(ast.Ty)).init(alloc);
+    try scopes.append(fn_scope);
     var a = Analyzer{
       .alloc = alloc,
       .sigs = &sigs,
       .structs = &structs,
       .enums = &enums,
       .vars = &vars,
+      .scopes = scopes,
       .errors = &errors,
       .curFn = f,
     };

@@ -168,7 +168,11 @@ header.h
   step ブロックにし、body 末尾の通常フォールスルーも step へ分岐する。sema はループ深さを
   追跡し、ループ外では診断エラーにする。for の init let は collectLets が再帰して
   alloca を関数先頭にまとめて出す。
-- 変数スコープは Phase 1 では関数単位のフラットスコープとし、宣言順に可視。
+- 変数スコープはレキシカルなブロックスコープ。sema と codegen の双方がスコープスタックを持ち、
+  `if`/`while`/`for`/`{}` ごとにスコープを push/pop する。`let` は内側スコープに束縛され、
+  shadowing を許可し、ブロック終了後は見えなくなる。for の init let はループスコープに閉じる。
+  codegen は各 let に `%v_name_N` の一意 alloca を割り当て、`let_regs` で statement から
+  reg を解決する。sema は inferred let の型を `Stmt.ty` に記録して per-let の alloca 型を正確にする。
 - 関数は `fn name(param: type, ...) -> retType { ... }` 形式。
 - `print` は `printf` にマッピングする（float は ABI に合わせて double へ fpext、
   char は i8 から i32 へ zext）。
@@ -236,7 +240,6 @@ header.h
 
 ## 既知の制限 (Phase 1)
 
-- ブロックごとのスコープは未実装（関数単位スコープ）。
 - if/else で return が先行する場合の後続文は無視される簡易実装。
 - C インポートは C ABI の基本型宣言（short/ushort を含む）+ 複数段ポインタ + `struct`/`enum`/`typedef` +
   配列 + `double`/`uint`/`uint64`/`int64` + opaque コールバック（関数ポインタ → `*void`）のみ。

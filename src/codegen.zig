@@ -64,7 +64,9 @@ const Gen = struct {
   label: usize = 0,
   fmt: usize = 0,
   str_id: usize = 0,
-  vars: std.StringHashMap(VarInfo),
+  scopes: std.ArrayList(std.StringHashMap(VarInfo)),
+  let_regs: std.AutoHashMap(usize, []const u8),
+  let_n: usize = 0,
   sigs: *const std.StringHashMap(sema.FuncSig),
   structs: *const std.StringHashMap(sema.StructInfo),
   loops: std.ArrayList(LoopCtx),
@@ -80,7 +82,8 @@ const Gen = struct {
       .alloc = alloc,
       .body = std.ArrayList(u8).init(alloc),
       .globals = std.ArrayList(u8).init(alloc),
-      .vars = std.StringHashMap(VarInfo).init(alloc),
+      .scopes = std.ArrayList(std.StringHashMap(VarInfo)).init(alloc),
+      .let_regs = std.AutoHashMap(usize, []const u8).init(alloc),
       .sigs = sigs,
       .structs = structs,
       .loops = std.ArrayList(LoopCtx).init(alloc),
@@ -208,7 +211,30 @@ const Gen = struct {
     return .{ .s = v.s, .ty = dst };
   }
 
+  fn pushScope(self: *Gen) !void {
+    try self.scopes.append(std.StringHashMap(VarInfo).init(self.alloc));
+  }
+
+  fn popScope(self: *Gen) void {
+    _ = self.scopes.pop();
+  }
+
+  fn findVar(self: *Gen, name: []const u8) ?VarInfo {
+    var i = self.scopes.items.len;
+    while (i > 0) {
+      i -= 1;
+      if (self.scopes.items[i].get(name)) |vi| return vi;
+    }
+    return null;
+  }
+
+  fn defineVar(self: *Gen, name: []const u8, vi: VarInfo) !void {
+    try self.scopes.items[self.scopes.items.len - 1].put(name, vi);
+  }
+
   fn emitStmtList(self: *Gen, stmts: []*ast.Stmt) anyerror!void {
+    try self.pushScope();
+    defer self.popScope();
     for (stmts) |s| {
       if (self.terminated) return;
       try self.emitStmt(s);
@@ -219,9 +245,12 @@ const Gen = struct {
     switch (s.kind) {
       .let => {
         const v = try self.emitExpr(s.value.?);
-        const vi = self.vars.get(s.name) orelse return;
-        const ty = try self.llTy(vi.ty);
-        try self.emit("  store {s} {s}, ptr {s}\n", .{ ty, v.s, vi.reg });
+        const lty = s.ty orelse v.ty;
+        const ty = try self.llTy(lty);
+        const reg = self.let_regs.get(@intFromPtr(s)) orelse
+          try std.fmt.allocPrint(self.alloc, "%v_{s}", .{s.name});
+        try self.emit("  store {s} {s}, ptr {s}\n", .{ ty, v.s, reg });
+        try self.defineVar(s.name, .{ .reg = reg, .ty = lty });
       },
       .assign => {
         if (s.target) |tgt| {
@@ -240,7 +269,7 @@ const Gen = struct {
           return;
         }
         const v = try self.emitExpr(s.value.?);
-        const vi = self.vars.get(s.name) orelse return;
+        const vi = self.findVar(s.name) orelse return;
         const ty = try self.llTy(vi.ty);
         try self.emit("  store {s} {s}, ptr {s}\n", .{ ty, v.s, vi.reg });
       },
@@ -296,6 +325,8 @@ const Gen = struct {
         self.terminated = false;
       },
       .for_ => {
+        try self.pushScope();
+        defer self.popScope();
         if (s.init_stmt) |istmt| try self.emitStmt(istmt);
         const lcond = try self.newLabel();
         const lbody = try self.newLabel();
@@ -342,7 +373,7 @@ const Gen = struct {
 
   fn baseAddr(self: *Gen, e: *ast.Expr) anyerror![]const u8 {
     if (e.kind == .ident) {
-      const vi = self.vars.get(e.text) orelse return "null";
+      const vi = self.findVar(e.text) orelse return "null";
       return vi.reg;
     }
     if (e.kind == .field_access) return try self.emitFieldAddr(e);
@@ -386,7 +417,7 @@ const Gen = struct {
     } else {
       // struct value: address of lvalue
       if (base.kind == .ident) {
-        const vi = self.vars.get(base.text) orelse return "null";
+        const vi = self.findVar(base.text) orelse return "null";
         base_ptr = vi.reg;
       } else if (base.kind == .field_access) {
         base_ptr = try self.emitFieldAddr(base);
@@ -493,7 +524,7 @@ const Gen = struct {
         return .{ .s = gname, .ty = .{ .kind = .Char, .ptr_depth = 1 } };
       },
       .ident => {
-        const vi = self.vars.get(e.text) orelse return .{ .s = "0", .ty = ast.tyInt };
+        const vi = self.findVar(e.text) orelse return .{ .s = "0", .ty = ast.tyInt };
         const t = try self.newTmp();
         const ty = try self.llTy(vi.ty);
         try self.emit("  {s} = load {s}, ptr {s}\n", .{ t, ty, vi.reg });
@@ -503,7 +534,7 @@ const Gen = struct {
         if (e.op == .addr) {
           const op = e.operand.?;
           if (op.kind == .ident) {
-            if (self.vars.get(op.text)) |vi| {
+            if (self.findVar(op.text)) |vi| {
               return .{ .s = vi.reg, .ty = ast.ptrTo(vi.ty) };
             }
             if (self.sigs.contains(op.text)) {
@@ -815,12 +846,13 @@ const Gen = struct {
     for (stmts) |s| {
       switch (s.kind) {
         .let => {
-          if (self.vars.contains(s.name)) continue;
-          const ty = fnVars.get(s.name) orelse ast.tyInt;
-          const reg = try std.fmt.allocPrint(self.alloc, "%v_{s}", .{s.name});
+          if (self.let_regs.contains(@intFromPtr(s))) continue;
+          const ty = s.ty orelse fnVars.get(s.name) orelse ast.tyInt;
+          self.let_n += 1;
+          const reg = try std.fmt.allocPrint(self.alloc, "%v_{s}_{d}", .{ s.name, self.let_n });
           const lt = try self.llTy(ty);
           try self.emit("  {s} = alloca {s}\n", .{ reg, lt });
-          try self.vars.put(s.name, .{ .reg = reg, .ty = ty });
+          try self.let_regs.put(@intFromPtr(s), reg);
         },
         .if_ => {
           try self.collectLets(s.then.items, fnVars);
@@ -841,7 +873,9 @@ const Gen = struct {
 
   fn emitFunction(self: *Gen, f: *ast.Function, fnVars: *const std.StringHashMap(ast.Ty)) anyerror![]const u8 {
     self.body.clearRetainingCapacity();
-    self.vars.clearRetainingCapacity();
+    self.scopes.clearRetainingCapacity();
+    self.let_regs.clearRetainingCapacity();
+    self.let_n = 0;
     self.tmp = 0;
     self.label = 0;
     self.terminated = false;
@@ -872,12 +906,13 @@ const Gen = struct {
     try self.emit(") {{\n", .{});
     try self.emit("entry:\n", .{});
 
+    try self.pushScope();
     for (f.params.items) |p| {
       const reg = try std.fmt.allocPrint(self.alloc, "%v_{s}", .{p.name});
       const pt = try self.llTy(p.ty);
       try self.emit("  {s} = alloca {s}\n", .{ reg, pt });
       try self.emit("  store {s} %p_{s}, ptr {s}\n", .{ pt, p.name, reg });
-      try self.vars.put(p.name, .{ .reg = reg, .ty = p.ty });
+      try self.defineVar(p.name, .{ .reg = reg, .ty = p.ty });
     }
 
     try self.collectLets(f.body.items, fnVars);

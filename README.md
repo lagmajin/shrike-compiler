@@ -16,6 +16,9 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 - 整数リテラルは注釈・引数・比較相手などの整数型（uint/int64/uint64）へ暗黙に適合
 - リテラル（整数 / 浮動小数点 / `d` 付き double リテラル `1.5d` / bool / char / 文字列 `"..."` → `*char`）
 - 変数（`let` による宣言と代入）
+- ブロックスコープ（`if` / `while` / `for` / `{ ... }` の内側で `let` 宣言でき、
+  外側と同名でも shadowing 可。ブロック終了後は内側の束縛は見えなくなり診断エラー。
+  `for (let i = ...)` の束縛はループに閉じる）
 - 関数（パラメータと戻り値型 `->`）、外部 C 関数の `extern fn` 宣言
 - ポインタ型（`*int`〜`**int` などの複数レベル、最大 7 段）、`&x` / `*p`、`*p = e`・`**pp = e` 代入、`void**` やハンドル出力引数
 - `null` リテラルと `let` の型注釈（`let p: *int = null;`、`p == null` / `p != null` 比較）
@@ -248,10 +251,10 @@ zig-out\bin\shrike.exe tests\foreign_handle.sk -o build\fh.ll --clang W:\Compile
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1
 ```
 
-実行・リンク・出力比較（24プログラム）、診断（6件）、関数単位差分コンパイル（4ケース）、
+実行・リンク・出力比較（25プログラム）、診断（7件）、関数単位差分コンパイル（4ケース）、
 C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依存無効化・stdint 到達性）、
 `shrike build` による vcpkg 風 C API ライブラリ・C++ ブリッジ・共有 DLL のビルド/実行、
-常駐モードまでを自動で検証する（計 52 チェック）。
+常駐モードまでを自動で検証する（計 54 チェック）。
 
 個別テスト:
 
@@ -271,6 +274,8 @@ C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依�
   → 実行結果 `0,1,42,1,0,7,1,1`
 - `tests/loop_control.sk`: `break` / `continue`・ネストループ → 実行結果 `12,6,6`
 - `tests/for_loops.sk`: C 風 `for (init; cond; step)`、`continue` が step へ、`break`、`for(;;)` → 実行結果 `15,8,3,4`
+- `tests/block_scope.sk`: if/for/while/`{}` のレキシカルスコープ、shadowing、ブロック外参照診断
+  → 実行結果 `1,2,1,1,2,0,1,2,99,5`
 - `tests/bad_break.sk`: ループ外の `break` を診断
 - `tests/foreign_handle.sk`: Clang Importer で Vulkan 風の不透明ハンドル
   （`typedef struct VkHandle_T *VkHandle;`）を取り込み、生成・ハンドルID取得 → 実行結果 `7,1`
