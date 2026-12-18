@@ -38,6 +38,7 @@ struct FmArr {
 
 int fm_arr_sum(const struct FmArr *a);
 double fm_scale(double x, double y);
+void fm_set_ptr(int **out, int *value);
 
 int fm_vec_sum(const struct FmVec *v);
 int fm_point_sum(const FmPoint *p);

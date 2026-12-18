@@ -1,25 +1,28 @@
 const std = @import("std");
 
-pub const TyKind = enum { Int, Float, Double, Bool, Char, Void, NullPtr, PtrInt, PtrFloat, PtrDouble, PtrBool, PtrChar, PtrVoid, Struct, PtrStruct, Array };
+pub const TyKind = enum { Int, Float, Double, Bool, Char, Void, NullPtr, Struct, Array };
 
 pub const Ty = struct {
   kind: TyKind,
   name: []const u8 = "",
+  ptr_depth: u32 = 0,
   array_len: usize = 0,
   elem_kind: TyKind = .Int,
   elem_name: []const u8 = "",
+  elem_ptr_depth: u32 = 0,
 
   pub fn eql(a: Ty, b: Ty) bool {
-    if (a.kind != b.kind) return false;
+    if (a.kind != b.kind or a.ptr_depth != b.ptr_depth) return false;
     if (a.kind == .Array) {
-      return a.array_len == b.array_len and a.elem_kind == b.elem_kind and std.mem.eql(u8, a.elem_name, b.elem_name);
+      return a.array_len == b.array_len and a.elem_kind == b.elem_kind and
+        a.elem_ptr_depth == b.elem_ptr_depth and std.mem.eql(u8, a.elem_name, b.elem_name);
     }
     return std.mem.eql(u8, a.name, b.name);
   }
 
   pub fn elemOf(a: Ty) ?Ty {
-    if (a.kind != .Array) return null;
-    return Ty{ .kind = a.elem_kind, .name = a.elem_name };
+    if (a.kind != .Array or a.ptr_depth != 0) return null;
+    return Ty{ .kind = a.elem_kind, .name = a.elem_name, .ptr_depth = a.elem_ptr_depth };
   }
 };
 
@@ -31,49 +34,39 @@ pub const tyChar = Ty{ .kind = .Char };
 pub const tyVoid = Ty{ .kind = .Void };
 
 pub fn isPtr(t: Ty) bool {
-  return switch (t.kind) {
-    .PtrInt, .PtrFloat, .PtrDouble, .PtrBool, .PtrChar, .PtrVoid, .PtrStruct => true,
-    else => false,
-  };
+  return t.ptr_depth > 0;
 }
 
 pub fn elemTy(t: Ty) ?Ty {
-  return switch (t.kind) {
-    .PtrInt => tyInt,
-    .PtrFloat => tyFloat,
-    .PtrDouble => tyDouble,
-    .PtrBool => tyBool,
-    .PtrChar => tyChar,
-    .PtrVoid => tyVoid,
-    .PtrStruct => Ty{ .kind = .Struct, .name = t.name },
-    else => null,
-  };
+  if (t.ptr_depth == 0) return null;
+  return Ty{ .kind = t.kind, .name = t.name, .ptr_depth = t.ptr_depth - 1 };
 }
 
 pub fn ptrTo(t: Ty) Ty {
-  return switch (t.kind) {
-    .Int => Ty{ .kind = .PtrInt },
-    .Float => Ty{ .kind = .PtrFloat },
-    .Double => Ty{ .kind = .PtrDouble },
-    .Bool => Ty{ .kind = .PtrBool },
-    .Char => Ty{ .kind = .PtrChar },
-    .Void => Ty{ .kind = .PtrVoid },
-    .Struct => Ty{ .kind = .PtrStruct, .name = t.name },
-    else => Ty{ .kind = .PtrVoid },
-  };
+  if (t.kind == .Array) return Ty{ .kind = .Void, .ptr_depth = 1 };
+  var out = t;
+  if (out.ptr_depth < 15) out.ptr_depth += 1;
+  return out;
+}
+
+fn baseName(t: Ty) []const u8 {
+  if (t.kind == .Struct and t.name.len > 0) return t.name;
+  if (t.kind == .NullPtr) return "void";
+  return @tagName(t.kind);
 }
 
 pub fn tyName(alloc: std.mem.Allocator, t: Ty) ![]const u8 {
-  if (t.kind == .Array) {
+  if (t.kind == .Array and t.ptr_depth == 0) {
     const et = t.elemOf().?;
     const en = try tyName(alloc, et);
     return try std.fmt.allocPrint(alloc, "[{d}]{s}", .{ t.array_len, en });
   }
-  if (t.name.len > 0) {
-    if (t.kind == .PtrStruct) return try std.fmt.allocPrint(alloc, "*{s}", .{t.name});
-    return try alloc.dupe(u8, t.name);
-  }
-  return try alloc.dupe(u8, @tagName(t.kind));
+  if (t.ptr_depth == 0) return try alloc.dupe(u8, baseName(t));
+  var out = std.ArrayList(u8).init(alloc);
+  var k: u32 = 0;
+  while (k < t.ptr_depth) : (k += 1) try out.append('*');
+  try out.appendSlice(baseName(t));
+  return out.toOwnedSlice();
 }
 
 pub const Op = enum { add, sub, mul, div, mod, eq, ne, lt, le, gt, ge, neg, not, and_, or_, addr, deref };

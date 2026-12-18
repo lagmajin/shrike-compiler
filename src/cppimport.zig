@@ -236,8 +236,8 @@ fn parseStructDef(
     var stars: usize = tr.stars;
     idx += 1;
     while (idx < items.len and std.mem.eql(u8, items[idx], "*")) : (idx += 1) stars += 1;
-    if (stars > 1) {
-      try errors.append("multi-level pointer struct fields are not supported");
+    if (stars > 7) {
+      try errors.append("pointer depth is too large in struct field");
       continue;
     }
     if (idx >= items.len or !isIdentStart(items[idx][0])) {
@@ -450,8 +450,8 @@ fn extractTypedefs(
       }
     }
     if (bad) continue;
-    if (stars > 1) {
-      try errors.append("multi-level pointer typedefs are not supported");
+    if (stars > 7) {
+      try errors.append("pointer depth is too large in typedef");
       continue;
     }
     if (std.mem.eql(u8, alias, base_tok)) continue;
@@ -488,8 +488,8 @@ fn parseDecl(
   idx += 1;
   var retStars: usize = retTr.stars;
   while (idx < items.len and std.mem.eql(u8, items[idx], "*")) : (idx += 1) retStars += 1;
-  if (retStars > 1) {
-    try errors.append("multi-level pointer return types are not supported");
+  if (retStars > 7) {
+    try errors.append("pointer depth is too large in return type");
     return;
   }
   if (idx >= items.len or !isIdentStart(items[idx][0])) return;
@@ -542,8 +542,8 @@ fn parseDecl(
       try errors.append("reference parameters are not supported in prototype");
       return;
     }
-    if (pstars > 1) {
-      try errors.append("multi-level pointer parameters are not supported");
+    if (pstars > 7) {
+      try errors.append("pointer depth is too large in parameter");
       return;
     }
     var pname: []const u8 = "";
@@ -555,8 +555,8 @@ fn parseDecl(
     if (idx + 2 < items.len and std.mem.eql(u8, items[idx], "[") and std.mem.eql(u8, items[idx + 2], "]")) {
       pstars += 1;
       idx += 3;
-      if (pstars > 1) {
-        try errors.append("multi-level pointer parameters are not supported");
+      if (pstars > 7) {
+        try errors.append("pointer depth is too large in parameter");
         return;
       }
     }

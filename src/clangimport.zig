@@ -170,10 +170,6 @@ fn convertType(ctx: *Ctx, raw_in: []const u8, depth: usize) !?[]const u8 {
       return null;
     }
     const base = try convertType(ctx, base_raw, depth + 1) orelse return null;
-    if (base.len > 0 and base[0] == '*') {
-      // arrays of pointers are allowed in Shrike only if elem is pointer type, which we represent
-      // as pointer element; supported via elem_kind Ptr*.
-    }
     return try std.fmt.allocPrint(ctx.alloc, "[{d}]{s}", .{ n, base });
   }
 
@@ -218,10 +214,6 @@ fn convertType(ctx: *Ctx, raw_in: []const u8, depth: usize) !?[]const u8 {
   var cur = base;
   var k: usize = 0;
   while (k < stars) : (k += 1) {
-    if (cur.len > 0 and cur[0] == '*') {
-      ctx.errFmt("multi-level pointer type is not supported: '{s}'", .{raw_in});
-      return null;
-    }
     if (cur.len > 0 and cur[0] == '[') {
       ctx.errFmt("pointer to array type is not supported: '{s}'", .{raw_in});
       return null;

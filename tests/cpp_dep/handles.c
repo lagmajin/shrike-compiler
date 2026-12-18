@@ -14,3 +14,9 @@ VkHandle vk_make_handle(int id) {
 }
 
 int vk_handle_id(VkHandle h) { return h ? h->id : -1; }
+
+int vk_create_handle(int id, VkHandle *out) {
+  if (!out) return -1;
+  *out = vk_make_handle(id);
+  return 0;
+}

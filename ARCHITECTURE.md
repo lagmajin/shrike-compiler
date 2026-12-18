@@ -34,6 +34,8 @@ tests/
   structs.sk       -- 構造体宣言・リテラル・フィールド・構造体ポインタ・ネスト
   bad_struct.sk    -- 構造体の診断系サンプル
   pointers.sk      -- ポインタ演算サンプル (&x / *p / *p = e)
+  multilevel.sk    -- 複数段ポインタ (**int) サンプル
+  foreign_multilevel.sk -- C の int** 出力引数・ハンドル出力引数サンプル
   foreign_ptr.sk   -- import 経由で C 関数に *int を渡すサンプル
   bad_types.sk     -- 診断系サンプル
   bad_pointer.sk   -- ポインタ誤用の診断サンプル
@@ -106,10 +108,10 @@ header.h
   (`*Expr`, `*Stmt`) で表現する。ノードはアリーナアロケータ上に確保する。
 - コード生成は LLVM IR テキストの直接出力とし、LLVM ライブラリへのリンクは
   行わない。ネイティブ化は既存の clang (`zig cc`) に委譲する。
-- 型は `struct { kind, name, array_len, elem_kind, elem_name }` で表現する（`Ty`）。
-  プリミティブ (`Int`/`Float`/`Double`/`Bool`/`Char`/`Void`)・単一レベルポインタ
-  (`PtrInt` 等、`PtrDouble` 含む)・構造体 (`Struct` / `PtrStruct`、名前付き)・
-  固定長配列 (`Array`、要素は1段のみで `elem_kind`/`elem_name` に保持) を表す。
+- 型は `struct { kind, name, ptr_depth, array_len, elem_kind, elem_name, elem_ptr_depth }`
+  で表現する（`Ty`）。プリミティブ (`Int`/`Float`/`Double`/`Bool`/`Char`/`Void`)・
+  任意段ポインタ (`ptr_depth > 0`、最大 7)・構造体 (`Struct`、名前付き)・
+  固定長配列 (`Array`、要素は1段のみ、要素側の `elem_ptr_depth` で `*T` 要素も保持) を表す。
   double リテラルは `1.5d` のように `d`/`D` 接尾辞で表し、codegen では
   LLVM が受け付ける指数表記 (`1.5e+00`) に整形する。
   LLVM IR ではポインタは opaque `ptr`、構造体はフィールド型を並べたリテラル
@@ -168,7 +170,7 @@ header.h
   2. Clang Importer (`clangimport.zig`, `--clang`): Clang の JSON AST を利用。
      実ヘッダーに近い構文（不透明ハンドル、typedef 解決、enum 明示値、quoted #include の型）を扱える。
      現状 `unsigned`/`short`/`long`・`union`・関数ポインタ・可変長引数は
-     未対応で、黙って通さず診断エラーにする。
+     未対応で、黙って通さず診断エラーにする。複数段ポインタは対応済み。
      キャッシュは依存ファイル（対象ヘッダーと loc.file に現れた全ファイル）の
      SHA-256 を記録し、読み込み時に再検証して依存変更を検出する。
      `zig cc` は `-Xclang -ast-dump=json` 時に終了コード非 0 を返すことがあるため、
@@ -187,9 +189,9 @@ header.h
 - ブロックごとのスコープは未実装（関数単位スコープ）。
 - `&&` / `||` の短絡評価は未実装。
 - if/else で return が先行する場合の後続文は無視される簡易実装。
-- C インポートは C ABI の基本型宣言 + 単一レベルポインタ + `struct`/`enum`/`typedef` +
-  配列 + `double` のみ。クラス・テンプレート・COM・複数レベルポインタ・union・
-  関数ポインタ・unsigned/short/long・可変長配列は未対応。
+- C インポートは C ABI の基本型宣言 + 複数段ポインタ + `struct`/`enum`/`typedef` +
+  配列 + `double` のみ。クラス・テンプレート・COM・union・関数ポインタ・
+  unsigned/short/long・可変長配列・配列へのポインタは未対応。
 - ポインタ演算、明示的キャスト、多次元配列、配列の値渡し/戻り値、
   RAII は未実装（Phase 2 の残り）。
 - 構造体の関数キャッシュキーには全構造体定義のシリアライズを含める

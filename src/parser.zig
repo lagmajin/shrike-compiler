@@ -267,6 +267,10 @@ pub const Parser = struct {
   fn parseType(self: *Parser) ?ast.Ty {
     var stars: usize = 0;
     while (self.eatKind(.star)) stars += 1;
+    if (stars > 7) {
+      self.err("pointer depth is too large");
+      return null;
+    }
     if (self.checkKind(.lbracket)) {
       _ = self.advance();
       if (self.peek().kind != .int) {
@@ -291,7 +295,13 @@ pub const Parser = struct {
         self.err("nested arrays are not supported");
         return null;
       }
-      return .{ .kind = .Array, .array_len = n, .elem_kind = elem.kind, .elem_name = elem.name };
+      return .{
+        .kind = .Array,
+        .array_len = n,
+        .elem_kind = elem.kind,
+        .elem_name = elem.name,
+        .elem_ptr_depth = elem.ptr_depth,
+      };
     }
     if (self.peek().kind != .ident) return null;
     const t = self.advance().text;
@@ -311,10 +321,8 @@ pub const Parser = struct {
     } else {
       base = .{ .kind = .Struct, .name = t };
     }
-    if (stars == 0) return base;
-    if (stars == 1) return ast.ptrTo(base);
-    self.err("multi-level pointers are not supported");
-    return null;
+    base.ptr_depth = @intCast(stars);
+    return base;
   }
 
   fn parseBlock(self: *Parser) ParseErr!std.ArrayList(*ast.Stmt) {

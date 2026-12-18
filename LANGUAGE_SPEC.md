@@ -12,7 +12,7 @@ enumerator := IDENT ["=" ["-"] INT]
 fndef      := ["extern"] "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] block
 externDecl := "extern" "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] ";"
 param      := IDENT ":" typ
-typ        := ["*"] ("int" | "float" | "double" | "bool" | "char" | "void") | "[" INT "]" typ
+typ        := ["*"...] ("int" | "float" | "double" | "bool" | "char" | "void") | "[" INT "]" typ   (ポインタは最大7段)
 block      := "{" stmt* "}"
 stmt       := letStmt | assignStmt | ifStmt | whileStmt | returnStmt | breakStmt | continueStmt | exprStmt
 letStmt    := "let" IDENT [":" typ] "=" expr ";"
@@ -62,12 +62,16 @@ primary    := INT | FLOAT | DOUBLE | BOOL | CHAR | "null" | IDENT | IDENT "{" [I
   void 関数では `return;` のみ可。
 - 関数呼び出し: 引数の個数と各引数の型が一致しなければならない。
 - `print(e)`: 引数は int / float / bool のいずれか（1引数のみ）。
-- ポインタ型: 単一レベルのみ（`*int`, `*float`, `*bool`, `*char`, `*void`）。
-- `&x`: 変数 `x` のアドレスをとり `*T` を返す（`&` の対象は変数のみ）。
-- `*p`: `p` は `*T` でなければならず、`T` を返す。`*void` のデリファレンスは禁止。
-- `*p = e;`: `p` は `*T`、`e` の型は `T` と一致しなければならない。
+- ポインタ型: `T` へのポインタを `*T`、そのポインタを `**T` と複数段書ける（最大 7 段）。
+  LLVM IR ではすべて opaque `ptr`。ポインタの `&`/`*`/`==`/`!=`/`null` 比較/代入が可能。
+- `&x`: 変数 `x` のアドレスをとり `*T` を返す（`&` の対象は変数・フィールド・添字・`*p` のみ）。
+  配列への `&`（`*[4]int`）は未対応。
+- `*p`: `p` は `*T` でなければならず、`T` を返す。`*void` のデリファレンスは禁止
+  （`**void` のデリファレンスで `*void` を得るのは可）。
+- `*p = e;`: `p` は `*T`、`e` の型は `T` と一致しなければならない。`**pp = e;` も同様。
 - ポインタの `==` / `!=` は同型同士で可（大小比較は不可）。ポインタ演算は未対応。
-- 複数レベルのポインタ（`**int`）は診断エラー。
+- ポインタは算術演算・単項 `-`・`print` の対象にできない。
+- 複数段ポインタのフィールド自動デリファレンスは 1 段のみ（`*Struct` の `p.x` は可、`**Struct` は不可）。
 - `struct Name { field: type; ... }` で構造体を宣言する。型として `Name`、ポインタとして `*Name` を使える。
 - 構造体リテラル `Name { field: expr, ... }` は全フィールドを過不足なく指定しなければならない。
 - `p.x`: ベースが `Name` のときはフィールド値を読み、`*Name` のときは自動デリファレンスしてフィールドを読む。
@@ -121,8 +125,9 @@ JSON AST を使って解析する（不透明ハンドル `typedef struct X_T* X
   typedef（基本型・ポインタ・構造体・enum）、配列フィールド、不透明ハンドル、
   関数宣言、`#include` 経由の型定義に対応する。typedef 名は解決済みの型に展開され、
   不透明ハンドルは `struct X_T {}` + `*X_T` として参照する。
-- 参照 / 複数レベルポインタ / `union` / 関数ポインタ / `unsigned`・`short`・`long` /
+- 参照 / 配列へのポインタ / `union` / 関数ポインタ / `unsigned`・`short`・`long` /
   可変長引数などは未対応で、ミスコンパイルせず診断エラーで失敗する。
+- ポインタは複数段（`int**`、`VkHandle*` = `**VkHandle_T` 等）に対応する。
 - ヘッダー解析結果は「コンパイラバージョン + ヘッダー内容」の SHA-256 を
   キーに `.shrike-cache/` へキャッシュされ、変更がなければ再解析を省略する。
 - コンパイル結果（IR）も「コンパイラバージョン + ソース + 取り込んだ

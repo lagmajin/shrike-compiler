@@ -57,6 +57,8 @@ const Gen = struct {
   }
 
   fn llTy(self: *Gen, t: ast.Ty) anyerror![]const u8 {
+    if (t.ptr_depth > 0) return "ptr";
+    if (t.kind == .NullPtr) return "ptr";
     switch (t.kind) {
       .Int => return "i32",
       .Float => return "float",
@@ -64,7 +66,7 @@ const Gen = struct {
       .Bool => return "i1",
       .Char => return "i8",
       .Void => return "void",
-      .PtrInt, .PtrFloat, .PtrDouble, .PtrBool, .PtrChar, .PtrVoid, .PtrStruct, .NullPtr => return "ptr",
+      .NullPtr => return "ptr",
       .Array => {
         const et = t.elemOf().?;
         const es = try self.llTy(et);
@@ -258,10 +260,10 @@ const Gen = struct {
   fn emitFieldAddr(self: *Gen, fe: *ast.Expr) anyerror![]const u8 {
     const base = fe.operand.?;
     const bt = base.resolved_ty orelse ast.tyInt;
-    const sname = if (bt.kind == .Struct or bt.kind == .PtrStruct) bt.name else "";
+    const sname = if (bt.kind == .Struct) bt.name else "";
     const idx = self.fieldIndex(sname, fe.text) orelse 0;
     var base_ptr: []const u8 = "null";
-    if (bt.kind == .PtrStruct) {
+    if (bt.kind == .Struct and bt.ptr_depth == 1) {
       const pv = try self.emitExpr(base);
       base_ptr = pv.s;
     } else {
@@ -342,7 +344,7 @@ const Gen = struct {
             const fty = op.resolved_ty orelse ast.tyInt;
             return .{ .s = addr, .ty = ast.ptrTo(fty) };
           }
-          return .{ .s = "null", .ty = .{ .kind = .PtrVoid } };
+          return .{ .s = "null", .ty = .{ .kind = .Void, .ptr_depth = 1 } };
         }
         if (e.op == .deref) {
           const v = try self.emitExpr(e.operand.?);
@@ -355,7 +357,7 @@ const Gen = struct {
         const v = try self.emitExpr(e.operand.?);
         const t = try self.newTmp();
         if (e.op == .neg) {
-          if (v.ty.kind == .Float or v.ty.kind == .Double) {
+          if (v.ty.ptr_depth == 0 and (v.ty.kind == .Float or v.ty.kind == .Double)) {
             const fp: []const u8 = if (v.ty.kind == .Double) "double" else "float";
             try self.emit("  {s} = fsub {s} 0.0, {s}\n", .{ t, fp, v.s });
             return .{ .s = t, .ty = v.ty };
@@ -373,7 +375,7 @@ const Gen = struct {
         const t = try self.newTmp();
         switch (e.op) {
           .add, .sub, .mul, .div, .mod => {
-            if (l.ty.kind == .Float or l.ty.kind == .Double) {
+            if (l.ty.ptr_depth == 0 and (l.ty.kind == .Float or l.ty.kind == .Double)) {
               const fp: []const u8 = if (l.ty.kind == .Double) "double" else "float";
               const ins: []const u8 = switch (e.op) {
                 .add => "fadd",
@@ -397,7 +399,7 @@ const Gen = struct {
             return .{ .s = t, .ty = l.ty };
           },
           .eq, .ne, .lt, .le, .gt, .ge => {
-            if (l.ty.kind == .Float or l.ty.kind == .Double) {
+            if (l.ty.ptr_depth == 0 and (l.ty.kind == .Float or l.ty.kind == .Double)) {
               const fp: []const u8 = if (l.ty.kind == .Double) "double" else "float";
               const pred: []const u8 = switch (e.op) {
                 .eq => "oeq",
@@ -601,8 +603,10 @@ const Gen = struct {
     try self.emitStmtList(f.body.items);
 
     if (!self.terminated) {
-      if (f.retTy.kind == .Void) {
+      if (f.retTy.kind == .Void and f.retTy.ptr_depth == 0) {
         try self.emit("  ret void\n", .{});
+      } else if (ast.isPtr(f.retTy)) {
+        try self.emit("  ret ptr null\n", .{});
       } else if (f.retTy.kind == .Float) {
         try self.emit("  ret float 0.0\n", .{});
       } else if (f.retTy.kind == .Double) {
@@ -613,8 +617,6 @@ const Gen = struct {
         try self.emit("  ret i8 0\n", .{});
       } else if (f.retTy.kind == .Struct) {
         try self.emit("  ret {s} zeroinitializer\n", .{ret_s});
-      } else if (ast.isPtr(f.retTy)) {
-        try self.emit("  ret ptr null\n", .{});
       } else {
         try self.emit("  ret i32 0\n", .{});
       }

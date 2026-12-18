@@ -16,7 +16,7 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 - リテラル（整数 / 浮動小数点 / `d` 付き double リテラル `1.5d` / bool / char）
 - 変数（`let` による宣言と代入）
 - 関数（パラメータと戻り値型 `->`）、外部 C 関数の `extern fn` 宣言
-- 単一レベルのポインタ型（`*int` など）、`&x` / `*p`、`*p = e` 代入
+- ポインタ型（`*int`〜`**int` などの複数レベル、最大 7 段）、`&x` / `*p`、`*p = e`・`**pp = e` 代入、`void**` やハンドル出力引数
 - `null` リテラルと `let` の型注釈（`let p: *int = null;`、`p == null` / `p != null` 比較）
 - `struct` 宣言、構造体リテラル `Point { x: 1, y: 2 }`、フィールド参照/代入（`p.x` / `p.x = e`）、
   構造体ポインタの自動デリファレンス（`q.x`）、値渡し・戻り値、ネストした構造体
@@ -33,7 +33,7 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 
 ## 非対応（Phase 1 の明示的な打ち切り）
 
-- 複数レベルのポインタ（`**int`）、ポインタ演算、明示的キャスト
+- ポインタ演算、明示的キャスト
 - 多次元配列、配列へのポインタ（`*[4]int`）、配列の値渡し/戻り値（要素ポインタは可）
 - 参照 / RAII
 - C ヘッダーの未対応構文（`union`・関数ポインタ・`unsigned`/`short`/`long`・可変長配列など）
@@ -130,7 +130,7 @@ zig-out\bin\shrike.exe tests\foreign_handle.sk -o build\fh.ll --clang W:\Compile
   （`typedef struct X_T *X;` → `struct X_T {}` と `*X_T`）、関数宣言、
   `#include` されたヘッダーの型定義（quoted include から収集）。
 - 未対応（診断エラー）: `unsigned`/`short`/`long`、`union`、関数ポインタ、
-  可変長引数（`...`）、複数レベルポインタ。
+  可変長引数（`...`）。
 - バインディングでは typedef 名は解決済みの型に展開される（Shrike に typedef は無い）。
   不透明ハンドルは `struct X_T {}` + `*X_T` として使う。
 - 解析結果は `shrike-clangimport-v2` + ヘッダー内容の SHA-256 で
@@ -189,6 +189,9 @@ C ヘッダー import キャッシュ、常駐モードまでを自動で検証�
 - `tests/bad_break.sk`: ループ外の `break` を診断
 - `tests/foreign_handle.sk`: Clang Importer で Vulkan 風の不透明ハンドル
   （`typedef struct VkHandle_T *VkHandle;`）を取り込み、生成・ハンドルID取得 → 実行結果 `7,1`
+- `tests/multilevel.sk`: `**int`・`&p` の受け渡し・`**pp = **pp + 1` → 実行結果 `42,43`
+- `tests/foreign_multilevel.sk`: C の `int **out` 出力引数と `VkHandle *out` 相当の
+  ハンドル出力引数呼び出し → 実行結果 `77,0,9`
 - `tests/foreign_enum.sk`: C ヘッダーの enum を取り込み、定数参照と enum 引数/戻り値
   → 実行結果 `5,-1,5,0,-1`
 - `tests/bad_enum.sk`: 未知の enumerator を診断

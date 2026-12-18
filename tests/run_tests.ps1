@@ -58,6 +58,7 @@ Invoke-ProgramTest "sample" "tests\sample.sk" "42`n0`n1`n2`n1"
 Invoke-ProgramTest "float" "tests\float.sk" "3.750000`n1`n1"
 Invoke-ProgramTest "double" "tests\double.sk" "2.000000`n1`n-2.500000`n0.000000"
 Invoke-ProgramTest "foreign_double" "tests\foreign_double.sk" "7.000000" $fastmathC
+Invoke-ProgramTest "multilevel" "tests\multilevel.sk" "42`n43"
 Invoke-ProgramTest "ops" "tests\ops.sk" "1`n1`n0`n1"
 Invoke-ProgramTest "arrays" "tests\arrays.sk" "10`n30`n5`n99`n11`n145"
 Invoke-ProgramTest "foreign_arrays" "tests\foreign_arrays.sk" "10`n20`n28" $fastmathC
@@ -120,7 +121,8 @@ if ($ci1 -match "cache miss" -and $ci2 -match "cache hit" -and
     $bindText -match [regex]::Escape("v: [4]int;") -and
     $bindText -match [regex]::Escape("extern fn fm_vec_sum(v: *FmVec) -> int;") -and
     $bindText -match [regex]::Escape("extern fn fm_status(m: int) -> int;") -and
-    $bindText -match [regex]::Escape("extern fn fm_scale(x: double, y: double) -> double;")) {
+    $bindText -match [regex]::Escape("extern fn fm_scale(x: double, y: double) -> double;") -and
+    $bindText -match [regex]::Escape("extern fn fm_set_ptr(out: **int, value: *int) -> void;")) {
   Pass "clang-import fastmath bindings + cache"
 } else {
   Fail "clang-import fastmath bindings + cache" "first=$ci1 second=$ci2 bind=$bindText"
@@ -146,7 +148,8 @@ if ($LASTEXITCODE -eq 0) {
 
 # Opaque handle (Vulkan-style typedef struct X* H) via clang import
 $hbind = (& $shrike import "tests\cpp_dep\handles.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
-if ($hbind -match [regex]::Escape("extern fn vk_make_handle(id: int) -> *VkHandle_T;")) {
+if ($hbind -match [regex]::Escape("extern fn vk_make_handle(id: int) -> *VkHandle_T;") -and
+    $hbind -match [regex]::Escape("extern fn vk_create_handle(id: int, out: **VkHandle_T) -> int;")) {
   Pass "clang-import opaque handle binding"
 } else {
   Fail "clang-import opaque handle binding" "out=$hbind"
@@ -165,6 +168,23 @@ if ($LASTEXITCODE -eq 0) {
   }
 } else {
   Fail "opaque handle link/run" "compile failed"
+}
+
+# Multi-level pointers across C interop (handle output parameter)
+$mll = Join-Path $build "foreign_multilevel.ll"
+$mexe = Join-Path $build "foreign_multilevel.exe"
+$handlesC = Join-Path $root "tests\cpp_dep\handles.c"
+& $shrike "tests\foreign_multilevel.sk" -o $mll --cache $clangCache --clang $zig 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  & $zig cc $mll $fastmathC $handlesC -o $mexe 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $actual = (@(& $mexe) -join "`n").Trim()
+    if ($actual -eq "77`n0`n9") { Pass "foreign multilevel pointer link/run" } else { Fail "foreign multilevel pointer link/run" "actual=[$actual]" }
+  } else {
+    Fail "foreign multilevel pointer link/run" "link failed"
+  }
+} else {
+  Fail "foreign multilevel pointer link/run" "compile failed"
 }
 
 # Unsupported C type must be diagnosed, not miscompiled

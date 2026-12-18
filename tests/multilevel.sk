@@ -1,0 +1,16 @@
+fn set_ptr(pp: **int, p: *int) -> void {
+  *pp = p;
+}
+
+fn main() -> int {
+  let x = 42;
+  let p: *int = null;
+  set_ptr(&p, &x);
+  if (p != null) {
+    print(*p);
+  }
+  let pp = &p;
+  **pp = **pp + 1;
+  print(*p);
+  return 0;
+}

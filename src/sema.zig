@@ -23,14 +23,14 @@ pub const Checked = struct {
 };
 
 fn validateType(t: ast.Ty, structs: *const std.StringHashMap(StructInfo), errors: *std.ArrayList([]const u8)) void {
-  if (t.kind == .Array) {
+  if (t.kind == .Array and t.ptr_depth == 0) {
     if (t.array_len == 0) errors.append("array length must be positive") catch {};
     const et = t.elemOf().?;
-    if (et.kind == .Void) errors.append("array of void is not supported") catch {};
+    if (et.kind == .Void and et.ptr_depth == 0) errors.append("array of void is not supported") catch {};
     validateType(et, structs, errors);
     return;
   }
-  if (t.kind == .Struct or t.kind == .PtrStruct) {
+  if (t.kind == .Struct) {
     if (!structs.contains(t.name)) errors.append("unknown struct type") catch {};
   }
 }
@@ -85,6 +85,10 @@ const Analyzer = struct {
             return ast.tyInt;
           }
           const t = try self.checkExpr(op);
+          if (t.kind == .Array) {
+            self.err("pointer to array is not supported");
+            return ast.tyInt;
+          }
           return ast.ptrTo(t);
         }
         if (e.op == .deref) {
@@ -93,7 +97,7 @@ const Analyzer = struct {
             self.err("cannot dereference non-pointer type");
             return ast.tyInt;
           };
-          if (elem.kind == .Void) {
+          if (elem.kind == .Void and elem.ptr_depth == 0) {
             self.err("cannot dereference 'void*'");
             return ast.tyInt;
           }
@@ -101,7 +105,7 @@ const Analyzer = struct {
         }
         const t = try self.checkExpr(e.operand.?);
         if (e.op == .neg) {
-          if (t.kind != .Int and t.kind != .Float and t.kind != .Double) {
+          if (t.ptr_depth != 0 or (t.kind != .Int and t.kind != .Float and t.kind != .Double)) {
             self.err("unary '-' requires int, float, or double");
             return ast.tyInt;
           }
@@ -118,7 +122,9 @@ const Analyzer = struct {
         const rt = try self.checkExpr(e.rhs.?);
         switch (e.op) {
           .add, .sub, .mul, .div, .mod => {
-            if (!lt.eql(rt) or (lt.kind != .Int and lt.kind != .Float and lt.kind != .Double)) {
+            if (!lt.eql(rt) or lt.ptr_depth != 0 or
+              (lt.kind != .Int and lt.kind != .Float and lt.kind != .Double))
+            {
               self.err("arithmetic operands must have the same numeric type");
               return lt;
             }
@@ -129,19 +135,21 @@ const Analyzer = struct {
               (rt.kind == .NullPtr and (ast.isPtr(lt) or lt.kind == .NullPtr));
             if (!lt.eql(rt) and !null_cmp) {
               self.err("comparison operands must have the same type");
-            } else if (lt.kind == .Struct or lt.kind == .Array or rt.kind == .Struct or rt.kind == .Array) {
+            } else if ((lt.kind == .Struct and lt.ptr_depth == 0) or lt.kind == .Array) {
               self.err("cannot compare aggregate values");
             }
             return ast.tyBool;
           },
           .lt, .le, .gt, .ge => {
-            if (!lt.eql(rt) or (lt.kind != .Int and lt.kind != .Float and lt.kind != .Double)) {
+            if (!lt.eql(rt) or lt.ptr_depth != 0 or
+              (lt.kind != .Int and lt.kind != .Float and lt.kind != .Double))
+            {
               self.err("ordering comparison requires int, float, or double operands of the same type");
             }
             return ast.tyBool;
           },
           .and_, .or_ => {
-            if (lt.kind != .Bool or rt.kind != .Bool) {
+            if (lt.kind != .Bool or rt.kind != .Bool or lt.ptr_depth != 0 or rt.ptr_depth != 0) {
               self.err("logical operators '&&' and '||' require bool operands");
             }
             return ast.tyBool;
@@ -156,7 +164,7 @@ const Analyzer = struct {
             return ast.tyVoid;
           }
           const at = try self.checkExpr(e.args.items[0]);
-          if (at.kind != .Int and at.kind != .Float and at.kind != .Double and at.kind != .Bool) {
+          if (at.ptr_depth != 0 or (at.kind != .Int and at.kind != .Float and at.kind != .Double and at.kind != .Bool)) {
             self.err("print argument must be int, float, double, or bool");
           }
           return ast.tyVoid;
@@ -219,7 +227,13 @@ const Analyzer = struct {
           const t = try self.checkExpr(a);
           if (!t.eql(et)) self.err("array literal element type mismatch");
         }
-        return .{ .kind = .Array, .array_len = e.args.items.len, .elem_kind = et.kind, .elem_name = et.name };
+        return .{
+          .kind = .Array,
+          .array_len = e.args.items.len,
+          .elem_kind = et.kind,
+          .elem_name = et.name,
+          .elem_ptr_depth = et.ptr_depth,
+        };
       },
       .index => {
         const bt = try self.checkExpr(e.operand.?);
@@ -246,7 +260,7 @@ const Analyzer = struct {
         }
         const bt = try self.checkExpr(e.operand.?);
         var sname: []const u8 = "";
-        if (bt.kind == .Struct or bt.kind == .PtrStruct) {
+        if (bt.kind == .Struct and bt.ptr_depth <= 1) {
           sname = bt.name;
         } else {
           self.err("field access on non-struct type");
@@ -360,13 +374,11 @@ pub fn analyze(
   for (struct_decls) |sd| {
     for (sd.fields.items, 0..) |f, fi| {
       if (f.ty.kind == .Struct) {
-        if (std.mem.eql(u8, f.ty.name, sd.name)) {
+        if (f.ty.ptr_depth == 0 and std.mem.eql(u8, f.ty.name, sd.name)) {
           try errors.append("recursive struct by value is not supported");
         } else if (!structs.contains(f.ty.name)) {
           try errors.append("unknown struct type in field");
         }
-      } else if (f.ty.kind == .PtrStruct) {
-        if (!structs.contains(f.ty.name)) try errors.append("unknown struct type in pointer field");
       } else if (f.ty.kind == .Array) {
         validateType(f.ty, &structs, &errors);
       }
