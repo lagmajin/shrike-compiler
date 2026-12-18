@@ -632,6 +632,10 @@ pub const Parser = struct {
         }
         return try self.mkExpr(.{ .kind = .char_lit, .text = t.text, .ival = v });
       },
+      .string => {
+        _ = self.advance();
+        return try self.mkExpr(.{ .kind = .string_lit, .text = t.text });
+      },
       .ident => {
         _ = self.advance();
         if (std.mem.eql(u8, t.text, "true")) {

@@ -59,6 +59,7 @@ Invoke-ProgramTest "float" "tests\float.sk" "3.750000`n1`n1"
 Invoke-ProgramTest "double" "tests\double.sk" "2.000000`n1`n-2.500000`n0.000000"
 Invoke-ProgramTest "foreign_double" "tests\foreign_double.sk" "7.000000" $fastmathC
 Invoke-ProgramTest "multilevel" "tests\multilevel.sk" "42`n43"
+Invoke-ProgramTest "strings" "tests\strings.sk" "hello`n1`n11`n1`n0" $fastmathC
 Invoke-ProgramTest "ops" "tests\ops.sk" "1`n1`n0`n1"
 Invoke-ProgramTest "arrays" "tests\arrays.sk" "10`n30`n5`n99`n11`n145"
 Invoke-ProgramTest "foreign_arrays" "tests\foreign_arrays.sk" "10`n20`n28" $fastmathC
@@ -122,7 +123,8 @@ if ($ci1 -match "cache miss" -and $ci2 -match "cache hit" -and
     $bindText -match [regex]::Escape("extern fn fm_vec_sum(v: *FmVec) -> int;") -and
     $bindText -match [regex]::Escape("extern fn fm_status(m: int) -> int;") -and
     $bindText -match [regex]::Escape("extern fn fm_scale(x: double, y: double) -> double;") -and
-    $bindText -match [regex]::Escape("extern fn fm_set_ptr(out: **int, value: *int) -> void;")) {
+    $bindText -match [regex]::Escape("extern fn fm_set_ptr(out: **int, value: *int) -> void;") -and
+    $bindText -match [regex]::Escape("extern fn fm_strlen(s: *char) -> int;")) {
   Pass "clang-import fastmath bindings + cache"
 } else {
   Fail "clang-import fastmath bindings + cache" "first=$ci1 second=$ci2 bind=$bindText"

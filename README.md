@@ -13,7 +13,7 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 ## 対応言語機能（Phase 1）
 
 - 静的型付け（int, float, double, bool, char, void）
-- リテラル（整数 / 浮動小数点 / `d` 付き double リテラル `1.5d` / bool / char）
+- リテラル（整数 / 浮動小数点 / `d` 付き double リテラル `1.5d` / bool / char / 文字列 `"..."` → `*char`）
 - 変数（`let` による宣言と代入）
 - 関数（パラメータと戻り値型 `->`）、外部 C 関数の `extern fn` 宣言
 - ポインタ型（`*int`〜`**int` などの複数レベル、最大 7 段）、`&x` / `*p`、`*p = e`・`**pp = e` 代入、`void**` やハンドル出力引数
@@ -190,6 +190,8 @@ C ヘッダー import キャッシュ、常駐モードまでを自動で検証�
 - `tests/foreign_handle.sk`: Clang Importer で Vulkan 風の不透明ハンドル
   （`typedef struct VkHandle_T *VkHandle;`）を取り込み、生成・ハンドルID取得 → 実行結果 `7,1`
 - `tests/multilevel.sk`: `**int`・`&p` の受け渡し・`**pp = **pp + 1` → 実行結果 `42,43`
+- `tests/strings.sk`: 文字列リテラル・`print(*char)`・C の `const char*` 引数渡し
+  → 実行結果 `hello,1,11,1,0`
 - `tests/foreign_multilevel.sk`: C の `int **out` 出力引数と `VkHandle *out` 相当の
   ハンドル出力引数呼び出し → 実行結果 `77,0,9`
 - `tests/foreign_enum.sk`: C ヘッダーの enum を取り込み、定数参照と enum 引数/戻り値

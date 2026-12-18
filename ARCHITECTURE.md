@@ -18,6 +18,7 @@ tests/
   sample.sk        -- 正常系サンプル
   float.sk         -- float 演算サンプル
   double.sk        -- double 演算・比較・print サンプル
+  strings.sk       -- 文字列リテラル・print(*char)・C const char* 引数サンプル
   foreign_double.sk -- C の double 関数呼び出しサンプル
   foreign_include.sk -- #include 付き C ヘッダーの取り込みサンプル
   ops.sk           -- 論理演算・char リテラルサンプル
@@ -119,6 +120,9 @@ header.h
 - 配列リテラルは `insertvalue [N x T] undef, ...` の連鎖、添字アクセスは
   `getelementptr T, ptr <base>, i32 <idx>` + `load/store` で実現する。
   `&a[i]` は同じ GEP の結果をポインタ値として返す。
+- 文字列リテラルは関数ごとに `@.str_<prefix>_<id>` のグローバル定数
+  (`[N x i8]`, NUL 終端, 非表示文字は `\XX` エスケープ) を出力し、opaque `ptr` として扱う。
+  文字列内容は関数キャッシュのシリアライズに含まれる。`print(*char)` は `printf("%s\n")`。
 - sema は各式の解決済み型を `Expr.resolved_ty` に記録し、codegen はそれを
   参照して構造体フィールドの型や GEP の対象を決める。
 - 構造体の操作: リテラルは `insertvalue` の連鎖、フィールド参照は `getelementptr`

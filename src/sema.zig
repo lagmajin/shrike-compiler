@@ -69,6 +69,7 @@ const Analyzer = struct {
       .double_lit => return ast.tyDouble,
       .bool_lit => return ast.tyBool,
       .char_lit => return ast.tyChar,
+      .string_lit => return .{ .kind = .Char, .ptr_depth = 1 },
       .null_lit => return .{ .kind = .NullPtr },
       .ident => {
         if (self.vars.get(e.text)) |t| return t;
@@ -164,8 +165,11 @@ const Analyzer = struct {
             return ast.tyVoid;
           }
           const at = try self.checkExpr(e.args.items[0]);
+          if (at.kind == .Char and at.ptr_depth == 1) {
+            return ast.tyVoid;
+          }
           if (at.ptr_depth != 0 or (at.kind != .Int and at.kind != .Float and at.kind != .Double and at.kind != .Bool)) {
-            self.err("print argument must be int, float, double, or bool");
+            self.err("print argument must be int, float, double, bool, or *char");
           }
           return ast.tyVoid;
         }

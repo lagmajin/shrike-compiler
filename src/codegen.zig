@@ -26,6 +26,13 @@ fn formatDouble(alloc: std.mem.Allocator, v: f64) ![]const u8 {
   return out.toOwnedSlice();
 }
 
+fn appendEscapedByte(out: *std.ArrayList(u8), ch: u8) !void {
+  const hex = "0123456789ABCDEF";
+  try out.append('\\');
+  try out.append(hex[ch >> 4]);
+  try out.append(hex[ch & 0xF]);
+}
+
 const Gen = struct {
   alloc: std.mem.Allocator,
   body: std.ArrayList(u8),
@@ -33,6 +40,7 @@ const Gen = struct {
   tmp: usize = 0,
   label: usize = 0,
   fmt: usize = 0,
+  str_id: usize = 0,
   vars: std.StringHashMap(VarInfo),
   sigs: *const std.StringHashMap(sema.FuncSig),
   structs: *const std.StringHashMap(sema.StructInfo),
@@ -315,6 +323,40 @@ const Gen = struct {
       .null_lit => {
         return .{ .s = "null", .ty = .{ .kind = .NullPtr } };
       },
+      .string_lit => {
+        const id = self.str_id;
+        self.str_id += 1;
+        const gname = try std.fmt.allocPrint(self.alloc, "@.str_{s}_{d}", .{ self.prefix, id });
+        var buf = std.ArrayList(u8).init(self.alloc);
+        var byte_len: usize = 0;
+        var i: usize = 0;
+        while (i < e.text.len) : (i += 1) {
+          var ch: u8 = e.text[i];
+          if (e.text[i] == '\\' and i + 1 < e.text.len) {
+            i += 1;
+            ch = switch (e.text[i]) {
+              'n' => 10,
+              't' => 9,
+              'r' => 13,
+              '0' => 0,
+              '\\' => '\\',
+              '\'' => 0x27,
+              '"' => 0x22,
+              else => e.text[i],
+            };
+          }
+          if (ch >= 0x20 and ch < 0x7F and ch != '"' and ch != '\\') {
+            try buf.append(ch);
+          } else {
+            try appendEscapedByte(&buf, ch);
+          }
+          byte_len += 1;
+        }
+        try buf.appendSlice("\\00");
+        byte_len += 1;
+        try self.emitGlobal("  {s} = private unnamed_addr constant [{d} x i8] c\"{s}\"\n", .{ gname, byte_len, buf.items });
+        return .{ .s = gname, .ty = .{ .kind = .Char, .ptr_depth = 1 } };
+      },
       .ident => {
         const vi = self.vars.get(e.text) orelse return .{ .s = "0", .ty = ast.tyInt };
         const t = try self.newTmp();
@@ -497,7 +539,10 @@ const Gen = struct {
           const id = self.fmt;
           self.fmt += 1;
           const gname = try self.fmtName(id);
-          if (v.ty.kind == .Double) {
+          if (v.ty.kind == .Char and v.ty.ptr_depth == 1) {
+            try self.emitGlobal("  {s} = private unnamed_addr constant [4 x i8] c\"%s\\0A\\00\"\n", .{gname});
+            try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, ptr {s})\n", .{ self.prefix, id, gname, v.s });
+          } else if (v.ty.kind == .Double) {
             try self.emitGlobal("  {s} = private unnamed_addr constant [6 x i8] c\"%.6f\\0A\\00\"\n", .{gname});
             try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, double {s})\n", .{ self.prefix, id, gname, v.s });
           } else if (v.ty.kind == .Float) {

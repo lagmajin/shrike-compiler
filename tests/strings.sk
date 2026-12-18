@@ -1,0 +1,17 @@
+import "cpp_dep/fastmath.h";
+
+fn first_char(s: *char) -> char {
+  return *s;
+}
+
+fn main() -> int {
+  let s = "hello";
+  print(s);
+  print(s != null);
+  print(fm_strlen("hello world"));
+  let c = first_char("ABC");
+  print(c == 'A');
+  let empty = "";
+  print(fm_strlen(empty));
+  return 0;
+}

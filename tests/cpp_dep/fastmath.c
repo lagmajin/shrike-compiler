@@ -40,6 +40,11 @@ int fm_arr_sum(const struct FmArr *a) {
 
 double fm_scale(double x, double y) { return x * y; }
 void fm_set_ptr(int **out, int *value) { *out = value; }
+int fm_strlen(const char *s) {
+  int n = 0;
+  while (s[n] != '\0') n++;
+  return n;
+}
 
 int fm_vec_sum(const struct FmVec *v) { return v->x + v->y; }
 int fm_point_sum(const FmPoint *p) { return p->a + p->b; }

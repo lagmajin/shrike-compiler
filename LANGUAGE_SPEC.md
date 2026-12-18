@@ -31,7 +31,7 @@ additive   := multiplicative (("+"|"-") multiplicative)*
 multiplicative := unary (("*"|"/"|"%") unary)*
 unary      := "-" unary | "!" unary | "&" unary | "*" unary | postfix
 postfix    := primary ("(" [expr ("," expr)*] ")" | "." IDENT | "[" expr "]")*
-primary    := INT | FLOAT | DOUBLE | BOOL | CHAR | "null" | IDENT | IDENT "{" [IDENT ":" expr ("," IDENT ":" expr)*] "}" | "[" [expr ("," expr)*] "]" | "(" expr ")"
+primary    := INT | FLOAT | DOUBLE | BOOL | CHAR | STRING | "null" | IDENT | IDENT "{" [IDENT ":" expr ("," IDENT ":" expr)*] "}" | "[" [expr ("," expr)*] "]" | "(" expr ")"
 ```
 
 ## 型
@@ -48,6 +48,10 @@ primary    := INT | FLOAT | DOUBLE | BOOL | CHAR | "null" | IDENT | IDENT "{" [I
 ## 型規則
 
 - リテラル `1`, `1.5`, `1.5d`, `true`, `'a'` の型はそれぞれ int, float, double, bool, char。
+- 文字列リテラル `"abc"` は NUL 終端の `*char`（読み取り専用グローバル定数）。
+  エスケープは `\n` `\t` `\r` `\0` `\\` `\'` `\"` に対応。`print(s)` は `*char` を受け付け
+  文字列を 1 行で出力する。文字列の連結や添字読み取り用の専用型は未対応（`*s` で先頭文字、
+  添字は C 側関数に渡して行う）。
 - `+ - * / %`: 同型同士のみ可。int 同士なら int、float 同士なら float、double 同士なら double。
   `/` と `%` は int 同士の場合のみ int のまま（int 除算 / 剰余）、float/double 同士なら浮動小数点演算。
 - 比較演算子（`== != < <= > >=`）: 同型（int/int, float/float, double/double, bool/bool のうち
@@ -61,7 +65,7 @@ primary    := INT | FLOAT | DOUBLE | BOOL | CHAR | "null" | IDENT | IDENT "{" [I
 - `return e;`: e の型は関数の戻り値型と一致しなければならない。
   void 関数では `return;` のみ可。
 - 関数呼び出し: 引数の個数と各引数の型が一致しなければならない。
-- `print(e)`: 引数は int / float / bool のいずれか（1引数のみ）。
+- `print(e)`: 引数は int / float / double / bool / `*char` のいずれか（1引数のみ）。
 - ポインタ型: `T` へのポインタを `*T`、そのポインタを `**T` と複数段書ける（最大 7 段）。
   LLVM IR ではすべて opaque `ptr`。ポインタの `&`/`*`/`==`/`!=`/`null` 比較/代入が可能。
 - `&x`: 変数 `x` のアドレスをとり `*T` を返す（`&` の対象は変数・フィールド・添字・`*p` のみ）。
