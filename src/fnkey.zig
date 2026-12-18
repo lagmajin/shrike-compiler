@@ -61,6 +61,12 @@ fn writeExpr(alloc: std.mem.Allocator, e: *const ast.Expr, out: *std.ArrayList(u
       try writeExpr(alloc, e.rhs.?, out);
       try out.append(')');
     },
+    .cast => {
+      try out.appendSlice("cast(");
+      if (e.cast_ty) |ct| try w.print("{s},", .{try ast.tyName(alloc, ct)});
+      try writeExpr(alloc, e.operand.?, out);
+      try out.append(')');
+    },
   }
 }
 

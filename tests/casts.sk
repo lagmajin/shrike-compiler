@@ -1,0 +1,23 @@
+fn read_int(p: *void) -> int {
+  let q = (*int)p;
+  return *q;
+}
+
+fn main() -> int {
+  let i = 42;
+  print((uint)i);
+  let d = (double)i;
+  print(d);
+  let f = (float)d;
+  print(f);
+  print((int)3.9d);
+  print((uint)(-1));
+  let a = (int)100;
+  let b = (uint64)a;
+  print(b);
+  let x = 7;
+  print(read_int((*void)&x));
+  let arr = [1, 2, 3, 4];
+  print(read_int((*void)&arr[1]));
+  return 0;
+}

@@ -19,6 +19,7 @@ tests/
   float.sk         -- float 演算サンプル
   double.sk        -- double 演算・比較・print サンプル
   unsigned.sk      -- uint/uint64/int64・ビット演算サンプル
+  casts.sk         -- 明示的キャストサンプル
   foreign_unsigned.sk -- C の unsigned typedef 取り込みサンプル
   strings.sk       -- 文字列リテラル・print(*char)・C const char* 引数サンプル
   foreign_double.sk -- C の double 関数呼び出しサンプル
@@ -125,6 +126,11 @@ header.h
   （`-5` のような単項マイナス付き含む）を期待される整数型へ `Expr.resolved_ty` 上で
   適合させる。codegen の `int_lit` は `resolved_ty` を型として定数出力する。
   変数同士の暗黙変換は行わない。
+- 明示的キャスト `(T)expr`: parser は `(` の先読みが `[stars] 組み込み型名 )` のときだけ
+  キャストとして解釈する（括弧付き式との曖昧性回避）。sema の `castAllowed` で
+  数値/char 相互・ポインタ相互・ポインタ↔整数・null→ポインタを許可し、codegen の
+  `emitCast` が sext/zext/trunc/sitofp/uitofp/fptosi/fptoui/fpext/fptrunc/ptrtoint/inttoptr を出力する。
+  キャスト型とオペランドは関数キャッシュのシリアライズに含まれる。
 - 配列リテラルは `insertvalue [N x T] undef, ...` の連鎖、添字アクセスは
   `getelementptr T, ptr <base>, i32 <idx>` + `load/store` で実現する。
   `&a[i]` は同じ GEP の結果をポインタ値として返す。
@@ -205,8 +211,8 @@ header.h
 - C インポートは C ABI の基本型宣言 + 複数段ポインタ + `struct`/`enum`/`typedef` +
   配列 + `double`/`uint`/`uint64`/`int64` のみ。クラス・テンプレート・COM・union・関数ポインタ・
   short/unsigned short・可変長配列・配列へのポインタは未対応。
-- 明示的キャスト、多次元配列、配列の値渡し/戻り値、ポインタ演算、
-  RAII は未実装（Phase 2 の残り）。
+- 多次元配列、配列の値渡し/戻り値、ポインタ演算、RAII、
+  構造体型をキャスト先に書くこと は未実装（Phase 2 の残り）。
 - 構造体の関数キャッシュキーには全構造体定義のシリアライズを含める
   （レイアウト変更時に呼び出し側の IR も無効化するため）。
 - 複数ファイルのモジュール化・ディスク上の永続モジュールは未着手（Phase 3）。

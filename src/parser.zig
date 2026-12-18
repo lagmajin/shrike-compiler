@@ -264,6 +264,44 @@ pub const Parser = struct {
     try self.enums.append(.{ .name = ename, .items = items });
   }
 
+  fn tryCastType(self: *Parser) ?ast.Ty {
+    var stars: usize = 0;
+    while (self.eatKind(.star)) stars += 1;
+    if (self.peek().kind != .ident) return null;
+    const t = self.peek().text;
+    var base: ast.Ty = undefined;
+    if (std.mem.eql(u8, t, "int")) {
+      base = ast.tyInt;
+    } else if (std.mem.eql(u8, t, "uint")) {
+      base = ast.tyUInt;
+    } else if (std.mem.eql(u8, t, "int64")) {
+      base = ast.tyInt64;
+    } else if (std.mem.eql(u8, t, "uint64")) {
+      base = ast.tyUInt64;
+    } else if (std.mem.eql(u8, t, "float")) {
+      base = ast.tyFloat;
+    } else if (std.mem.eql(u8, t, "double")) {
+      base = ast.tyDouble;
+    } else if (std.mem.eql(u8, t, "bool")) {
+      base = ast.tyBool;
+    } else if (std.mem.eql(u8, t, "char")) {
+      base = ast.tyChar;
+    } else if (std.mem.eql(u8, t, "void")) {
+      base = ast.tyVoid;
+    } else {
+      return null;
+    }
+    _ = self.advance();
+    if (!self.checkKind(.rparen)) return null;
+    _ = self.advance();
+    if (stars > 7) {
+      self.err("pointer depth is too large");
+      return null;
+    }
+    base.ptr_depth = @intCast(stars);
+    return base;
+  }
+
   fn parseType(self: *Parser) ?ast.Ty {
     var stars: usize = 0;
     while (self.eatKind(.star)) stars += 1;
@@ -728,6 +766,13 @@ pub const Parser = struct {
         return try self.mkExpr(.{ .kind = .ident, .text = t.text });
       },
       .lparen => {
+        const save = self.pos;
+        _ = self.advance();
+        if (self.tryCastType()) |cast_ty| {
+          const operand = try self.parseUnary();
+          return try self.mkExpr(.{ .kind = .cast, .operand = operand, .cast_ty = cast_ty });
+        }
+        self.pos = save;
         _ = self.advance();
         const e = try self.parseExpr();
         if (!self.eatKind(.rparen)) self.err("expected ')'");

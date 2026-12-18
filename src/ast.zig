@@ -86,7 +86,7 @@ pub fn tyName(alloc: std.mem.Allocator, t: Ty) ![]const u8 {
 
 pub const Op = enum { add, sub, mul, div, mod, eq, ne, lt, le, gt, ge, neg, not, and_, or_, addr, deref, band, bor, bxor, shl, shr, bitnot };
 
-pub const ExprKind = enum { int_lit, float_lit, double_lit, bool_lit, char_lit, string_lit, null_lit, ident, unary, binary, call, struct_lit, field_access, array_lit, index };
+pub const ExprKind = enum { int_lit, float_lit, double_lit, bool_lit, char_lit, string_lit, null_lit, ident, unary, binary, call, struct_lit, field_access, array_lit, index, cast };
 
 pub const Expr = struct {
   kind: ExprKind,
@@ -101,6 +101,7 @@ pub const Expr = struct {
   fval: f64 = 0,
   bval: bool = false,
   enum_value: ?i64 = null,
+  cast_ty: ?Ty = null,
   resolved_ty: ?Ty = null,
 };
 

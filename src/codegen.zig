@@ -33,6 +33,27 @@ fn appendEscapedByte(out: *std.ArrayList(u8), ch: u8) !void {
   try out.append(hex[ch & 0xF]);
 }
 
+fn intWidth(t: ast.Ty) ?u32 {
+  return switch (t.kind) {
+    .Char => 8,
+    .Int, .UInt => 32,
+    .Int64, .UInt64 => 64,
+    else => null,
+  };
+}
+
+fn isSignedIntKind(t: ast.Ty) bool {
+  return t.kind == .Int or t.kind == .Int64;
+}
+
+fn isIntKind(t: ast.Ty) bool {
+  return t.ptr_depth == 0 and (t.kind == .Int or t.kind == .UInt or t.kind == .Int64 or t.kind == .UInt64 or t.kind == .Char);
+}
+
+fn isFpKind(t: ast.Ty) bool {
+  return t.ptr_depth == 0 and (t.kind == .Float or t.kind == .Double);
+}
+
 const Gen = struct {
   alloc: std.mem.Allocator,
   body: std.ArrayList(u8),
@@ -126,6 +147,62 @@ const Gen = struct {
       if (std.mem.eql(u8, f.name, fname)) return i;
     }
     return null;
+  }
+
+  fn emitCast(self: *Gen, v: Val, dst: ast.Ty) anyerror!Val {
+    if (v.ty.eql(dst)) return v;
+    if (v.ty.kind == .NullPtr and dst.ptr_depth > 0) return .{ .s = v.s, .ty = dst };
+    if (v.ty.ptr_depth > 0 and dst.ptr_depth > 0) return .{ .s = v.s, .ty = dst };
+    if (v.ty.ptr_depth > 0 and ast.isInteger(dst)) {
+      const t = try self.newTmp();
+      const dt = try self.llTy(dst);
+      try self.emit("  {s} = ptrtoint ptr {s} to {s}\n", .{ t, v.s, dt });
+      return .{ .s = t, .ty = dst };
+    }
+    if (ast.isInteger(v.ty) and dst.ptr_depth > 0) {
+      const t = try self.newTmp();
+      const st = try self.llTy(v.ty);
+      try self.emit("  {s} = inttoptr {s} {s} to ptr\n", .{ t, st, v.s });
+      return .{ .s = t, .ty = dst };
+    }
+    const src_int = isIntKind(v.ty);
+    const dst_int = isIntKind(dst);
+    const src_fp = isFpKind(v.ty);
+    const dst_fp = isFpKind(dst);
+    const t = try self.newTmp();
+    const st = try self.llTy(v.ty);
+    const dt = try self.llTy(dst);
+    if (src_int and dst_int) {
+      const sw = intWidth(v.ty) orelse 32;
+      const dw = intWidth(dst) orelse 32;
+      if (sw == dw) return .{ .s = v.s, .ty = dst };
+      if (dw > sw) {
+        const ins: []const u8 = if (isSignedIntKind(v.ty)) "sext" else "zext";
+        try self.emit("  {s} = {s} {s} {s} to {s}\n", .{ t, ins, st, v.s, dt });
+      } else {
+        try self.emit("  {s} = trunc {s} {s} to {s}\n", .{ t, st, v.s, dt });
+      }
+      return .{ .s = t, .ty = dst };
+    }
+    if (src_int and dst_fp) {
+      const ins: []const u8 = if (isSignedIntKind(v.ty)) "sitofp" else "uitofp";
+      try self.emit("  {s} = {s} {s} {s} to {s}\n", .{ t, ins, st, v.s, dt });
+      return .{ .s = t, .ty = dst };
+    }
+    if (src_fp and dst_int) {
+      const ins: []const u8 = if (isSignedIntKind(dst)) "fptosi" else "fptoui";
+      try self.emit("  {s} = {s} {s} {s} to {s}\n", .{ t, ins, st, v.s, dt });
+      return .{ .s = t, .ty = dst };
+    }
+    if (src_fp and dst_fp) {
+      const sw: u32 = if (v.ty.kind == .Double) 64 else 32;
+      const dw: u32 = if (dst.kind == .Double) 64 else 32;
+      if (sw == dw) return .{ .s = v.s, .ty = dst };
+      const ins: []const u8 = if (dw > sw) "fpext" else "fptrunc";
+      try self.emit("  {s} = {s} {s} {s} to {s}\n", .{ t, ins, st, v.s, dt });
+      return .{ .s = t, .ty = dst };
+    }
+    return .{ .s = v.s, .ty = dst };
   }
 
   fn emitStmtList(self: *Gen, stmts: []*ast.Stmt) anyerror!void {
@@ -553,6 +630,11 @@ const Gen = struct {
         const ets = try self.llTy(et);
         try self.emit("  {s} = load {s}, ptr {s}\n", .{ t, ets, addr });
         return .{ .s = t, .ty = et };
+      },
+      .cast => {
+        const target = e.cast_ty orelse ast.tyInt;
+        const v = try self.emitExpr(e.operand.?);
+        return try self.emitCast(v, target);
       },
       .field_access => {
         if (e.enum_value) |ev| {

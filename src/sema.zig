@@ -50,6 +50,28 @@ fn isNumericScalar(t: ast.Ty) bool {
   };
 }
 
+fn isCastScalar(t: ast.Ty) bool {
+  if (t.ptr_depth != 0) return false;
+  return switch (t.kind) {
+    .Int, .UInt, .Int64, .UInt64, .Float, .Double, .Char => true,
+    else => false,
+  };
+}
+
+fn castAllowed(src: ast.Ty, dst: ast.Ty) bool {
+  if (src.eql(dst)) return true;
+  if (src.kind == .Array or dst.kind == .Array) return false;
+  if (dst.kind == .Void and dst.ptr_depth == 0) return false;
+  if (src.kind == .Void and src.ptr_depth == 0) return false;
+  if (src.kind == .NullPtr) return dst.ptr_depth > 0;
+  if (dst.kind == .NullPtr) return false;
+  if (isCastScalar(src) and isCastScalar(dst)) return true;
+  if (src.ptr_depth > 0 and dst.ptr_depth > 0) return true;
+  if (src.ptr_depth > 0 and ast.isInteger(dst)) return true;
+  if (ast.isInteger(src) and dst.ptr_depth > 0) return true;
+  return false;
+}
+
 fn isIntLiteralExpr(e: *ast.Expr) bool {
   if (e.kind == .int_lit) return true;
   if (e.kind == .unary and e.op == .neg and e.operand != null and e.operand.?.kind == .int_lit) return true;
@@ -312,6 +334,12 @@ const Analyzer = struct {
         const it = try self.checkExpr(e.rhs.?);
         if (it.kind != .Int) self.err("array index must be int");
         return et;
+      },
+      .cast => {
+        const target = e.cast_ty orelse ast.tyInt;
+        const src = try self.checkExpr(e.operand.?);
+        if (!castAllowed(src, target)) self.err("unsupported cast");
+        return target;
       },
       .field_access => {
         if (e.operand.?.kind == .ident and !self.vars.contains(e.operand.?.text)) {

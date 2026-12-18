@@ -25,8 +25,9 @@ C ヘッダーのポインタ引数・戻り値取り込み（`const` 修飾子�
 `double` 型（`1.5d` リテラル、C の double 相互運用）、複数段ポインタ（`**T`、`int**` 出力引数、
 ハンドル出力引数 `VkHandle*`）、文字列リテラル（`*char`、`print(*char)`、C `const char*` 相互運用）、
 符号なし整数型 `uint`/`uint64`・`int64` とビット演算（`&` `|` `^` `<<` `>>` `~`）、
-整数リテラルの型適合、C の `unsigned int`/`unsigned long long`/`long long` 取り込み。
-多次元配列・ポインタ演算・キャスト・RAII はこれから。
+整数リテラルの型適合、C の `unsigned int`/`unsigned long long`/`long long` 取り込み、
+明示的キャスト（`(uint)x`、`(*void)p`、数値/ポインタ相互変換）。
+多次元配列・ポインタ演算・RAII はこれから。
 
 ## Phase 3: 高速コンパイル基盤
 

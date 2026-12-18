@@ -29,12 +29,13 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 - Clang 連携 Importer（`--clang <zig-or-clang>`）: Clang の JSON AST から
   `struct` / `enum` / `typedef` / 関数宣言を抽出（不透明ハンドル `typedef struct X* H;` 対応）
 - 制御構文（`if` / `else` / `while` / `return` / `break` / `continue`）
-- 式（算術演算子、比較演算子、論理 `&&` / `||`、ビット演算 `&` `|` `^` `<<` `>>` `~`、単項 `-` / `!`、関数呼び出し、`print`）
+- 式（算術演算子、比較演算子、論理 `&&` / `||`、ビット演算 `&` `|` `^` `<<` `>>` `~`、単項 `-` / `!`、
+  明示的キャスト `(uint)x` / `(*void)p` など、関数呼び出し、`print`）
 - セマンティック解析（未定義変数、再定義、型不一致、引数不一致、return 型不一致）
 
 ## 非対応（Phase 1 の明示的な打ち切り）
 
-- ポインタ演算、明示的キャスト
+- ポインタ演算、構造体型をキャスト先に書くこと（`(Point*)p` 等。プリミティブ/ポインタ型のキャストのみ）
 - 多次元配列、配列へのポインタ（`*[4]int`）、配列の値渡し/戻り値（要素ポインタは可）
 - 参照 / RAII
 - C ヘッダーの未対応構文（`union`・関数ポインタ・`short`/`unsigned short`・可変長配列など）
@@ -196,6 +197,8 @@ C ヘッダー import キャッシュ、常駐モードまでを自動で検証�
 - `tests/multilevel.sk`: `**int`・`&p` の受け渡し・`**pp = **pp + 1` → 実行結果 `42,43`
 - `tests/strings.sk`: 文字列リテラル・`print(*char)`・C の `const char*` 引数渡し
   → 実行結果 `hello,1,11,1,0`
+- `tests/casts.sk`: 明示的キャスト（int↔uint↔double↔float、`(uint)(-1)`、`(*void)` 経由のポインタ往復）
+  → 実行結果 `42,42.000000,42.000000,3,4294967295,100,7,2`
 - `tests/unsigned.sk`: `uint`/`uint64`/`int64`・符号なし除算/比較・ビット演算
   → 実行結果 `4000000000,4000000001,1,2000000000,5,4,4,16,2,4294967291,9000000000,1099511627776,-5`
 - `tests/foreign_unsigned.sk`: C の `unsigned int` / `unsigned long long` typedef 取り込みと呼び出し

@@ -8,7 +8,7 @@ const cppimport = @import("cppimport.zig");
 const clangimport = @import("clangimport.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.12.0";
+const COMPILER_VERSION = "shrike-0.13.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {
