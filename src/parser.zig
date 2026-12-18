@@ -20,6 +20,7 @@ pub const Parser = struct {
   alloc: std.mem.Allocator,
   errors: std.ArrayList([]const u8),
   imports: std.ArrayList([]const u8),
+  structs: std.ArrayList(ast.StructDecl),
 
   pub fn init(toks: std.ArrayList(Token), alloc: std.mem.Allocator) Parser {
     return .{
@@ -27,6 +28,7 @@ pub const Parser = struct {
       .alloc = alloc,
       .errors = std.ArrayList([]const u8).init(alloc),
       .imports = std.ArrayList([]const u8).init(alloc),
+      .structs = std.ArrayList(ast.StructDecl).init(alloc),
     };
   }
 
@@ -91,6 +93,11 @@ pub const Parser = struct {
         try self.imports.append(path);
         continue;
       }
+      if (self.peek().kind == .ident and std.mem.eql(u8, self.peek().text, "struct")) {
+        _ = self.advance();
+        try self.parseStruct();
+        continue;
+      }
       const before = self.pos;
       try self.parseFn(&funcs);
       if (self.pos == before) _ = self.advance();
@@ -148,7 +155,7 @@ pub const Parser = struct {
       }
       if (!self.eatKind(.rparen)) self.err("expected ')'");
     }
-    var retTy = ast.Ty.Int;
+    var retTy = ast.tyInt;
     if (self.checkKind(.minus) and self.peekAt(1).kind == .gt) {
       _ = self.advance();
       _ = self.advance();
@@ -172,21 +179,59 @@ pub const Parser = struct {
     try funcs.append(.{ .name = name, .params = params, .body = body, .retTy = retTy, .is_extern = is_extern });
   }
 
+  fn parseStruct(self: *Parser) ParseErr!void {
+    if (self.peek().kind != .ident) {
+      self.err("expected struct name");
+      return;
+    }
+    const sname = self.advance().text;
+    if (!self.eatKind(.lbrace)) {
+      self.err("expected '{' in struct declaration");
+      return;
+    }
+    var fields = std.ArrayList(ast.Field).init(self.alloc);
+    while (!self.checkKind(.rbrace) and !self.checkKind(.eof)) {
+      if (self.peek().kind != .ident) {
+        self.err("expected field name in struct");
+        _ = self.advance();
+        continue;
+      }
+      const fname = self.advance().text;
+      if (!self.eatKind(.colon)) {
+        self.err("expected ':' in struct field");
+        break;
+      }
+      const fty = self.parseType() orelse {
+        self.err("expected field type in struct");
+        break;
+      };
+      if (!self.eatKind(.semicolon)) self.err("expected ';' after struct field");
+      try fields.append(.{ .name = fname, .ty = fty });
+    }
+    _ = self.advance();
+    _ = self.eatKind(.semicolon);
+    try self.structs.append(.{ .name = sname, .fields = fields });
+  }
+
   fn parseType(self: *Parser) ?ast.Ty {
     var stars: usize = 0;
     while (self.eatKind(.star)) stars += 1;
-    if (self.peek().kind != .ident or !isTypeName(self.peek().text)) return null;
+    if (self.peek().kind != .ident) return null;
     const t = self.advance().text;
-    const base: ast.Ty = if (std.mem.eql(u8, t, "int"))
-      .Int
-    else if (std.mem.eql(u8, t, "float"))
-      .Float
-    else if (std.mem.eql(u8, t, "bool"))
-      .Bool
-    else if (std.mem.eql(u8, t, "char"))
-      .Char
-    else
-      .Void;
+    var base: ast.Ty = undefined;
+    if (std.mem.eql(u8, t, "int")) {
+      base = ast.tyInt;
+    } else if (std.mem.eql(u8, t, "float")) {
+      base = ast.tyFloat;
+    } else if (std.mem.eql(u8, t, "bool")) {
+      base = ast.tyBool;
+    } else if (std.mem.eql(u8, t, "char")) {
+      base = ast.tyChar;
+    } else if (std.mem.eql(u8, t, "void")) {
+      base = ast.tyVoid;
+    } else {
+      base = .{ .kind = .Struct, .name = t };
+    }
     if (stars == 0) return base;
     if (stars == 1) return ast.ptrTo(base);
     self.err("multi-level pointers are not supported");
@@ -223,25 +268,21 @@ pub const Parser = struct {
       try stmts.append(s);
       return;
     }
-    if (self.peek().kind == .ident and self.peekAt(1).kind == .assign) {
-      const name = self.advance().text;
-      _ = self.advance();
-      const value = try self.parseExpr();
-      if (!self.eatKind(.semicolon)) self.err("expected ';'");
-      const s = try self.mkStmt(.{ .kind = .assign, .name = name, .value = value });
-      try stmts.append(s);
-      return;
-    }
-    // assignment through pointer dereference: *lv = expr;
-    if (self.peek().kind == .star) {
+    // assignment: IDENT, *lv, or field chain '=' expr ';'
+    if (self.peek().kind == .ident or self.peek().kind == .star) {
       const save = self.pos;
       const lhs = try self.parseUnary();
       if (self.eatKind(.assign)) {
-        if (lhs.kind == .unary and lhs.op == .deref) {
+        if (isAssignable(lhs)) {
           const value = try self.parseExpr();
           if (!self.eatKind(.semicolon)) self.err("expected ';'");
-          const s = try self.mkStmt(.{ .kind = .assign, .target = lhs, .value = value });
-          try stmts.append(s);
+          if (lhs.kind == .ident) {
+            const s = try self.mkStmt(.{ .kind = .assign, .name = lhs.text, .value = value });
+            try stmts.append(s);
+          } else {
+            const s = try self.mkStmt(.{ .kind = .assign, .target = lhs, .value = value });
+            try stmts.append(s);
+          }
           return;
         }
         self.err("invalid assignment target");
@@ -409,21 +450,35 @@ pub const Parser = struct {
 
   fn parsePostfix(self: *Parser) ParseErr!*ast.Expr {
     var e = try self.parsePrimary();
-    while (self.eatKind(.lparen)) {
-      var args = std.ArrayList(*ast.Expr).init(self.alloc);
-      if (!self.checkKind(.rparen)) {
-        while (true) {
-          try args.append(try self.parseExpr());
-          if (!self.eatKind(.comma)) break;
+    while (true) {
+      if (self.eatKind(.lparen)) {
+        var args = std.ArrayList(*ast.Expr).init(self.alloc);
+        if (!self.checkKind(.rparen)) {
+          while (true) {
+            try args.append(try self.parseExpr());
+            if (!self.eatKind(.comma)) break;
+          }
         }
-      }
-      if (!self.eatKind(.rparen)) {
-        self.err("expected ')'");
+        if (!self.eatKind(.rparen)) {
+          self.err("expected ')'");
+          continue;
+        }
+        const callee = calleeOf(e);
+        const n = try self.mkExpr(.{ .kind = .call, .text = callee, .args = args });
+        e = n;
         continue;
       }
-      const callee = calleeOf(e);
-      const n = try self.mkExpr(.{ .kind = .call, .text = callee, .args = args });
-      e = n;
+      if (self.eatKind(.dot)) {
+        if (self.peek().kind != .ident) {
+          self.err("expected field name after '.'");
+          break;
+        }
+        const fname = self.advance().text;
+        const n = try self.mkExpr(.{ .kind = .field_access, .text = fname, .operand = e });
+        e = n;
+        continue;
+      }
+      break;
     }
     return e;
   }
@@ -469,6 +524,30 @@ pub const Parser = struct {
         if (std.mem.eql(u8, t.text, "false")) {
           return try self.mkExpr(.{ .kind = .bool_lit, .bval = false });
         }
+        if (self.checkKind(.lbrace)) {
+          _ = self.advance();
+          var args = std.ArrayList(*ast.Expr).init(self.alloc);
+          var fnames = std.ArrayList([]const u8).init(self.alloc);
+          if (!self.checkKind(.rbrace)) {
+            while (true) {
+              if (self.peek().kind != .ident) {
+                self.err("expected field name in struct literal");
+                break;
+              }
+              const fname = self.advance().text;
+              if (!self.eatKind(.colon)) {
+                self.err("expected ':' in struct literal");
+                break;
+              }
+              const val = try self.parseExpr();
+              try fnames.append(fname);
+              try args.append(val);
+              if (!self.eatKind(.comma)) break;
+            }
+          }
+          if (!self.eatKind(.rbrace)) self.err("expected '}' in struct literal");
+          return try self.mkExpr(.{ .kind = .struct_lit, .text = t.text, .args = args, .field_names = fnames });
+        }
         return try self.mkExpr(.{ .kind = .ident, .text = t.text });
       },
       .lparen => {
@@ -489,5 +568,12 @@ pub const Parser = struct {
 fn calleeOf(e: *ast.Expr) []const u8 {
   if (e.kind == .ident) return e.text;
   return "";
+}
+
+fn isAssignable(e: *ast.Expr) bool {
+  if (e.kind == .ident) return true;
+  if (e.kind == .unary and e.op == .deref) return true;
+  if (e.kind == .field_access) return true;
+  return false;
 }
 

@@ -6,15 +6,27 @@ pub const FuncSig = struct {
   retTy: ast.Ty,
 };
 
+pub const StructInfo = struct {
+  fields: []ast.Field,
+};
+
 pub const Checked = struct {
   sigs: std.StringHashMap(FuncSig),
+  structs: std.StringHashMap(StructInfo),
   fnVars: std.ArrayList(std.StringHashMap(ast.Ty)),
   errors: std.ArrayList([]const u8),
 };
 
+fn validateType(t: ast.Ty, structs: *const std.StringHashMap(StructInfo), errors: *std.ArrayList([]const u8)) void {
+  if (t.kind == .Struct or t.kind == .PtrStruct) {
+    if (!structs.contains(t.name)) errors.append("unknown struct type") catch {};
+  }
+}
+
 const Analyzer = struct {
   alloc: std.mem.Allocator,
   sigs: *const std.StringHashMap(FuncSig),
+  structs: *const std.StringHashMap(StructInfo),
   vars: *std.StringHashMap(ast.Ty),
   errors: *std.ArrayList([]const u8),
   curFn: *const ast.Function,
@@ -24,48 +36,56 @@ const Analyzer = struct {
   }
 
   fn checkExpr(self: *Analyzer, e: *ast.Expr) anyerror!ast.Ty {
+    const t = try self.checkExprInner(e);
+    e.resolved_ty = t;
+    return t;
+  }
+
+  fn checkExprInner(self: *Analyzer, e: *ast.Expr) anyerror!ast.Ty {
     switch (e.kind) {
-      .int_lit => return .Int,
-      .float_lit => return .Float,
-      .bool_lit => return .Bool,
-      .char_lit => return .Char,
+      .int_lit => return ast.tyInt,
+      .float_lit => return ast.tyFloat,
+      .bool_lit => return ast.tyBool,
+      .char_lit => return ast.tyChar,
       .ident => {
         if (self.vars.get(e.text)) |t| return t;
         self.err("undefined variable");
-        return .Int;
+        return ast.tyInt;
       },
       .unary => {
         if (e.op == .addr) {
-          if (e.operand.?.kind != .ident) {
-            self.err("address-of '&' requires a variable");
-            return .PtrInt;
+          const op = e.operand.?;
+          const ok = op.kind == .ident or op.kind == .field_access or (op.kind == .unary and op.op == .deref);
+          if (!ok) {
+            self.err("address-of '&' requires a variable or field");
+            return ast.tyInt;
           }
-          const t = try self.checkExpr(e.operand.?);
+          const t = try self.checkExpr(op);
           return ast.ptrTo(t);
         }
         if (e.op == .deref) {
           const t = try self.checkExpr(e.operand.?);
           const elem = ast.elemTy(t) orelse {
             self.err("cannot dereference non-pointer type");
-            return .Int;
+            return ast.tyInt;
           };
-          if (elem == .Void) {
+          if (elem.kind == .Void) {
             self.err("cannot dereference 'void*'");
-            return .Int;
+            return ast.tyInt;
           }
           return elem;
         }
         const t = try self.checkExpr(e.operand.?);
         if (e.op == .neg) {
-          if (t != .Int and t != .Float) {
+          if (t.kind != .Int and t.kind != .Float) {
             self.err("unary '-' requires int or float");
-            return .Int;
+            return ast.tyInt;
           }
           return t;
         }
         if (e.op == .not) {
-          if (t != .Bool) self.err("unary '!' requires bool");
-          return .Bool;
+          if (t.kind != .Bool) self.err("unary '!' requires bool");
+          return ast.tyBool;
         }
         return t;
       },
@@ -74,46 +94,50 @@ const Analyzer = struct {
         const rt = try self.checkExpr(e.rhs.?);
         switch (e.op) {
           .add, .sub, .mul, .div, .mod => {
-            if (lt != rt or (lt != .Int and lt != .Float)) {
+            if (!lt.eql(rt) or (lt.kind != .Int and lt.kind != .Float)) {
               self.err("arithmetic operands must have the same numeric type");
               return lt;
             }
             return lt;
           },
           .eq, .ne => {
-            if (lt != rt) self.err("comparison operands must have the same type");
-            return .Bool;
+            if (!lt.eql(rt)) {
+              self.err("comparison operands must have the same type");
+            } else if (lt.kind == .Struct) {
+              self.err("cannot compare struct values");
+            }
+            return ast.tyBool;
           },
           .lt, .le, .gt, .ge => {
-            if (lt != rt or (lt != .Int and lt != .Float)) {
+            if (!lt.eql(rt) or (lt.kind != .Int and lt.kind != .Float)) {
               self.err("ordering comparison requires int or float operands of the same type");
             }
-            return .Bool;
+            return ast.tyBool;
           },
           .and_, .or_ => {
-            if (lt != .Bool or rt != .Bool) {
+            if (lt.kind != .Bool or rt.kind != .Bool) {
               self.err("logical operators '&&' and '||' require bool operands");
             }
-            return .Bool;
+            return ast.tyBool;
           },
-          else => return .Bool,
+          else => return ast.tyBool,
         }
       },
       .call => {
         if (std.mem.eql(u8, e.text, "print")) {
           if (e.args.items.len != 1) {
             self.err("print expects exactly one argument");
-            return .Void;
+            return ast.tyVoid;
           }
           const at = try self.checkExpr(e.args.items[0]);
-          if (at != .Int and at != .Float and at != .Bool) {
+          if (at.kind != .Int and at.kind != .Float and at.kind != .Bool) {
             self.err("print argument must be int, float, or bool");
           }
-          return .Void;
+          return ast.tyVoid;
         }
         const sig = self.sigs.get(e.text) orelse {
           self.err("call to undefined function");
-          return .Int;
+          return ast.tyInt;
         };
         if (e.args.items.len != sig.params.len) {
           self.err("wrong number of arguments in function call");
@@ -121,9 +145,61 @@ const Analyzer = struct {
         }
         for (e.args.items, 0..) |a, i| {
           const at = try self.checkExpr(a);
-          if (at != sig.params[i]) self.err("argument type mismatch in function call");
+          if (!at.eql(sig.params[i])) self.err("argument type mismatch in function call");
         }
         return sig.retTy;
+      },
+      .struct_lit => {
+        const si = self.structs.get(e.text) orelse {
+          self.err("unknown struct type in literal");
+          return ast.tyInt;
+        };
+        if (e.args.items.len != si.fields.len) self.err("struct literal field count mismatch");
+        for (si.fields) |f| {
+          var found: ?*ast.Expr = null;
+          for (e.field_names.items, 0..) |fname, i| {
+            if (std.mem.eql(u8, fname, f.name) and i < e.args.items.len) {
+              found = e.args.items[i];
+              break;
+            }
+          }
+          if (found) |fv| {
+            const vt = try self.checkExpr(fv);
+            if (!vt.eql(f.ty)) self.err("struct literal field type mismatch");
+          } else {
+            self.err("missing field in struct literal");
+          }
+        }
+        for (e.field_names.items) |fname| {
+          var ok = false;
+          for (si.fields) |f| {
+            if (std.mem.eql(u8, f.name, fname)) {
+              ok = true;
+              break;
+            }
+          }
+          if (!ok) self.err("unknown field in struct literal");
+        }
+        return .{ .kind = .Struct, .name = e.text };
+      },
+      .field_access => {
+        const bt = try self.checkExpr(e.operand.?);
+        var sname: []const u8 = "";
+        if (bt.kind == .Struct or bt.kind == .PtrStruct) {
+          sname = bt.name;
+        } else {
+          self.err("field access on non-struct type");
+          return ast.tyInt;
+        }
+        const si = self.structs.get(sname) orelse {
+          self.err("unknown struct type");
+          return ast.tyInt;
+        };
+        for (si.fields) |f| {
+          if (std.mem.eql(u8, f.name, e.text)) return f.ty;
+        }
+        self.err("unknown struct field");
+        return ast.tyInt;
       },
     }
   }
@@ -145,7 +221,7 @@ const Analyzer = struct {
         if (s.target) |tgt| {
           const vt = try self.checkExpr(tgt);
           const t = try self.checkExpr(s.value.?);
-          if (t != vt) self.err("assignment type mismatch");
+          if (!t.eql(vt)) self.err("assignment type mismatch");
           return;
         }
         const vt = self.vars.get(s.name) orelse {
@@ -153,29 +229,29 @@ const Analyzer = struct {
           return;
         };
         const t = try self.checkExpr(s.value.?);
-        if (t != vt) self.err("assignment type mismatch");
+        if (!t.eql(vt)) self.err("assignment type mismatch");
       },
       .if_ => {
         const ct = try self.checkExpr(s.cond.?);
-        if (ct != .Bool) self.err("if condition must be bool");
+        if (ct.kind != .Bool) self.err("if condition must be bool");
         try self.checkStmtList(s.then.items);
         if (s.else_body) |eb| try self.checkStmtList(eb.items);
       },
       .while_ => {
         const ct = try self.checkExpr(s.cond.?);
-        if (ct != .Bool) self.err("while condition must be bool");
+        if (ct.kind != .Bool) self.err("while condition must be bool");
         try self.checkStmtList(s.then.items);
       },
       .return_ => {
         if (s.value) |v| {
           const t = try self.checkExpr(v);
-          if (self.curFn.retTy == .Void) {
+          if (self.curFn.retTy.kind == .Void) {
             self.err("void function cannot return a value");
-          } else if (t != self.curFn.retTy) {
+          } else if (!t.eql(self.curFn.retTy)) {
             self.err("return type mismatch");
           }
         } else {
-          if (self.curFn.retTy != .Void) self.err("non-void function must return a value");
+          if (self.curFn.retTy.kind != .Void) self.err("non-void function must return a value");
         }
       },
       .expr_stmt => {
@@ -185,14 +261,46 @@ const Analyzer = struct {
   }
 };
 
-pub fn analyze(alloc: std.mem.Allocator, funcs: *std.ArrayList(ast.Function)) anyerror!Checked {
-  var sigs = std.StringHashMap(FuncSig).init(alloc);
+pub fn analyze(
+  alloc: std.mem.Allocator,
+  funcs: *std.ArrayList(ast.Function),
+  struct_decls: []ast.StructDecl,
+) anyerror!Checked {
   var errors = std.ArrayList([]const u8).init(alloc);
+  var structs = std.StringHashMap(StructInfo).init(alloc);
+  var sigs = std.StringHashMap(FuncSig).init(alloc);
   var fnVars = std.ArrayList(std.StringHashMap(ast.Ty)).init(alloc);
+
+  for (struct_decls) |sd| {
+    if (structs.contains(sd.name)) try errors.append("duplicate struct definition");
+    const fslice = try alloc.alloc(ast.Field, sd.fields.items.len);
+    for (sd.fields.items, 0..) |f, i| fslice[i] = f;
+    try structs.put(sd.name, .{ .fields = fslice });
+  }
+  for (struct_decls) |sd| {
+    for (sd.fields.items, 0..) |f, fi| {
+      if (f.ty.kind == .Struct) {
+        if (std.mem.eql(u8, f.ty.name, sd.name)) {
+          try errors.append("recursive struct by value is not supported");
+        } else if (!structs.contains(f.ty.name)) {
+          try errors.append("unknown struct type in field");
+        }
+      } else if (f.ty.kind == .PtrStruct) {
+        if (!structs.contains(f.ty.name)) try errors.append("unknown struct type in pointer field");
+      }
+      for (sd.fields.items[0..fi]) |prev| {
+        if (std.mem.eql(u8, prev.name, f.name)) try errors.append("duplicate field name in struct");
+      }
+    }
+  }
 
   for (funcs.items) |*f| {
     const pslice = try alloc.alloc(ast.Ty, f.params.items.len);
-    for (f.params.items, 0..) |p, i| pslice[i] = p.ty;
+    for (f.params.items, 0..) |p, i| {
+      pslice[i] = p.ty;
+      validateType(p.ty, &structs, &errors);
+    }
+    validateType(f.retTy, &structs, &errors);
     if (sigs.contains(f.name)) {
       try errors.append("duplicate function definition");
     }
@@ -207,17 +315,14 @@ pub fn analyze(alloc: std.mem.Allocator, funcs: *std.ArrayList(ast.Function)) an
     var a = Analyzer{
       .alloc = alloc,
       .sigs = &sigs,
+      .structs = &structs,
       .vars = &vars,
       .errors = &errors,
       .curFn = f,
     };
-    for (f.params.items) |p| {
-      _ = p;
-    }
     if (!f.is_extern) try a.checkStmtList(f.body.items);
     try fnVars.append(vars);
   }
 
-  return .{ .sigs = sigs, .fnVars = fnVars, .errors = errors };
+  return .{ .sigs = sigs, .structs = structs, .fnVars = fnVars, .errors = errors };
 }
-

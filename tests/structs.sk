@@ -1,0 +1,40 @@
+struct Point {
+  x: int;
+  y: int;
+}
+
+struct Rect {
+  origin: Point;
+  w: int;
+  h: int;
+}
+
+fn sum_point(p: *Point) -> int {
+  return p.x + p.y;
+}
+
+fn make_point(x: int, y: int) -> Point {
+  return Point { x: x, y: y };
+}
+
+fn main() -> int {
+  let p = Point { x: 10, y: 32 };
+  print(p.x);
+  print(p.y);
+  p.x = 20;
+  print(p.x);
+  let q = &p;
+  print(q.x);
+  q.y = 8;
+  print(p.y);
+  print(sum_point(&p));
+  let r = Rect { origin: p, w: 3, h: 4 };
+  print(r.origin.x);
+  print(r.w);
+  r.origin.x = 7;
+  print(r.origin.x);
+  print(sum_point(&r.origin));
+  let m = make_point(1, 2);
+  print(m.x + m.y);
+  return 0;
+}

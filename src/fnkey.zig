@@ -29,6 +29,20 @@ fn writeExpr(alloc: std.mem.Allocator, e: *const ast.Expr, out: *std.ArrayList(u
       }
       try out.appendSlice("]);");
     },
+    .struct_lit => {
+      try w.print("structlit({s}[", .{e.text});
+      for (e.field_names.items, 0..) |fnm, i| {
+        if (i > 0) try out.append(',');
+        try w.print("{s}=", .{fnm});
+        if (i < e.args.items.len) try writeExpr(alloc, e.args.items[i], out);
+      }
+      try out.appendSlice("]);");
+    },
+    .field_access => {
+      try out.appendSlice("field(");
+      try writeExpr(alloc, e.operand.?, out);
+      try w.print(").{s}", .{e.text});
+    },
   }
 }
 
@@ -82,11 +96,24 @@ pub fn serializeFunction(alloc: std.mem.Allocator, f: *const ast.Function) ![]co
   try w.print("fn {s}(", .{f.name});
   for (f.params.items, 0..) |p, i| {
     if (i > 0) try out.append(',');
-    try w.print("{s}:{s}", .{ p.name, @tagName(p.ty) });
+    try w.print("{s}:{s}", .{ p.name, try ast.tyName(alloc, p.ty) });
   }
-  try w.print(")->{s}{{", .{@tagName(f.retTy)});
+  try w.print(")->{s}{{", .{try ast.tyName(alloc, f.retTy)});
   for (f.body.items) |s| try writeStmt(alloc, s, &out);
   try out.append('}');
+  return out.toOwnedSlice();
+}
+
+pub fn serializeStructs(alloc: std.mem.Allocator, structs: []ast.StructDecl) ![]const u8 {
+  var out = std.ArrayList(u8).init(alloc);
+  const w = out.writer();
+  for (structs) |sd| {
+    try w.print("struct {s}{{", .{sd.name});
+    for (sd.fields.items) |f| {
+      try w.print("{s}:{s};", .{ f.name, try ast.tyName(alloc, f.ty) });
+    }
+    try out.append('}');
+  }
   return out.toOwnedSlice();
 }
 

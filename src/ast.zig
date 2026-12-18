@@ -1,39 +1,64 @@
 const std = @import("std");
 
-pub const Ty = enum { Int, Float, Bool, Char, Void, PtrInt, PtrFloat, PtrBool, PtrChar, PtrVoid };
+pub const TyKind = enum { Int, Float, Bool, Char, Void, PtrInt, PtrFloat, PtrBool, PtrChar, PtrVoid, Struct, PtrStruct };
+
+pub const Ty = struct {
+  kind: TyKind,
+  name: []const u8 = "",
+
+  pub fn eql(a: Ty, b: Ty) bool {
+    return a.kind == b.kind and std.mem.eql(u8, a.name, b.name);
+  }
+};
+
+pub const tyInt = Ty{ .kind = .Int };
+pub const tyFloat = Ty{ .kind = .Float };
+pub const tyBool = Ty{ .kind = .Bool };
+pub const tyChar = Ty{ .kind = .Char };
+pub const tyVoid = Ty{ .kind = .Void };
 
 pub fn isPtr(t: Ty) bool {
-  return switch (t) {
-    .PtrInt, .PtrFloat, .PtrBool, .PtrChar, .PtrVoid => true,
+  return switch (t.kind) {
+    .PtrInt, .PtrFloat, .PtrBool, .PtrChar, .PtrVoid, .PtrStruct => true,
     else => false,
   };
 }
 
 pub fn elemTy(t: Ty) ?Ty {
-  return switch (t) {
-    .PtrInt => .Int,
-    .PtrFloat => .Float,
-    .PtrBool => .Bool,
-    .PtrChar => .Char,
-    .PtrVoid => .Void,
+  return switch (t.kind) {
+    .PtrInt => tyInt,
+    .PtrFloat => tyFloat,
+    .PtrBool => tyBool,
+    .PtrChar => tyChar,
+    .PtrVoid => tyVoid,
+    .PtrStruct => Ty{ .kind = .Struct, .name = t.name },
     else => null,
   };
 }
 
 pub fn ptrTo(t: Ty) Ty {
-  return switch (t) {
-    .Int => .PtrInt,
-    .Float => .PtrFloat,
-    .Bool => .PtrBool,
-    .Char => .PtrChar,
-    .Void => .PtrVoid,
-    else => .PtrVoid,
+  return switch (t.kind) {
+    .Int => Ty{ .kind = .PtrInt },
+    .Float => Ty{ .kind = .PtrFloat },
+    .Bool => Ty{ .kind = .PtrBool },
+    .Char => Ty{ .kind = .PtrChar },
+    .Void => Ty{ .kind = .PtrVoid },
+    .Struct => Ty{ .kind = .PtrStruct, .name = t.name },
+    else => Ty{ .kind = .PtrVoid },
   };
+}
+
+pub fn tyName(alloc: std.mem.Allocator, t: Ty) ![]const u8 {
+  if (t.name.len > 0) {
+    if (t.kind == .PtrStruct) return try std.fmt.allocPrint(alloc, "*{s}", .{t.name});
+    return try alloc.dupe(u8, t.name);
+  }
+  return try alloc.dupe(u8, @tagName(t.kind));
 }
 
 pub const Op = enum { add, sub, mul, div, mod, eq, ne, lt, le, gt, ge, neg, not, and_, or_, addr, deref };
 
-pub const ExprKind = enum { int_lit, float_lit, bool_lit, char_lit, ident, unary, binary, call };
+pub const ExprKind = enum { int_lit, float_lit, bool_lit, char_lit, ident, unary, binary, call, struct_lit, field_access };
 
 pub const Expr = struct {
   kind: ExprKind,
@@ -43,9 +68,11 @@ pub const Expr = struct {
   rhs: ?*Expr = null,
   operand: ?*Expr = null,
   args: std.ArrayList(*Expr) = undefined,
+  field_names: std.ArrayList([]const u8) = undefined,
   ival: i64 = 0,
   fval: f64 = 0,
   bval: bool = false,
+  resolved_ty: ?Ty = null,
 };
 
 pub const StmtKind = enum { let, assign, if_, while_, return_, expr_stmt };
@@ -61,6 +88,13 @@ pub const Stmt = struct {
 };
 
 pub const Param = struct { name: []const u8, ty: Ty };
+
+pub const Field = struct { name: []const u8, ty: Ty };
+
+pub const StructDecl = struct {
+  name: []const u8,
+  fields: std.ArrayList(Field),
+};
 
 pub const Function = struct {
   name: []const u8,

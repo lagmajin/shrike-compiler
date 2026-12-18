@@ -17,6 +17,8 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 - 変数（`let` による宣言と代入）
 - 関数（パラメータと戻り値型 `->`）、外部 C 関数の `extern fn` 宣言
 - 単一レベルのポインタ型（`*int` など）、`&x` / `*p`、`*p = e` 代入
+- `struct` 宣言、構造体リテラル `Point { x: 1, y: 2 }`、フィールド参照/代入（`p.x` / `p.x = e`）、
+  構造体ポインタの自動デリファレンス（`q.x`）、値渡し・戻り値、ネストした構造体
 - `import "header.h";` による C ヘッダーの自動取り込み（バインディング生成、ポインタ引数/戻り値対応）
 - 制御構文（`if` / `else` / `while` / `return`）
 - 式（算術演算子、比較演算子、論理 `&&` / `||`、単項 `-` / `!`、関数呼び出し、`print`）
@@ -24,8 +26,10 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 
 ## 非対応（Phase 1 の明示的な打ち切り）
 
-- 複数レベルのポインタ（`**int`）、構造体ポインタ、ポインタ演算、`null` リテラル
-- 参照 / 配列 / 構造体 / 列挙型
+- 複数レベルのポインタ（`**int`）、ポインタ演算、`null` リテラル、明示的キャスト
+- 参照 / 配列 / 列挙型 / RAII
+- C ヘッダー内の `struct` 定義の取り込み（構造体ポインタを使う C 関数のバインディング）は未対応
+- 自己参照構造体の値メンバ（再帰的な構造体はポインタ経由のみ未実装）
 - テンプレート / ジェネリクス
 - モジュール / 名前空間
 - 例外処理
@@ -103,6 +107,9 @@ zig-out\bin\shrike.exe import tests\cpp_dep\fastmath.h -o build\fastmath_binding
 - `tests/ops.sk`: `&&` / `||` / char リテラル → 実行結果 `1,1,0,1`
 - `tests/pointers.sk`: `&x` / `*p` / `*p = e` / ポインタ引数 → 実行結果 `42,43`
 - `tests/foreign_ptr.sk`: `import` 経由で C 関数に `*int` を渡す → `42,42`
+- `tests/structs.sk`: 構造体リテラル・フィールド操作・構造体ポインタ・ネスト・値渡し/戻り
+  → 実行結果 `10,32,20,20,8,28,20,3,7,15,3`
+- `tests/bad_struct.sk`: フィールド不足・未知フィールドを診断
 - `tests/bad_pointer.sk`: 非ポインタのデリファレンスを診断
 - `tests/bad_types.sk`: 型不一致・未定義変数を診断
 - `tests/cpp_dep/fastmath.h` + `tests/use_foreign_import.sk`: `import` 文経由の

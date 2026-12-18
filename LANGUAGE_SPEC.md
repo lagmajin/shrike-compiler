@@ -3,8 +3,10 @@
 ## 基本構文
 
 ```
-program    := (fndef | importStmt)*
+program    := (fndef | importStmt | structDecl)*
 importStmt := "import" STRING ";"
+structDecl := "struct" IDENT "{" (field ";")* "}" [";"]
+field      := IDENT ":" typ
 fndef      := ["extern"] "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] block
 externDecl := "extern" "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] ";"
 param      := IDENT ":" typ
@@ -24,8 +26,8 @@ comparison := additive (("=="|"!="|"<"|"<="|">"|">=") additive)*
 additive   := multiplicative (("+"|"-") multiplicative)*
 multiplicative := unary (("*"|"/"|"%") unary)*
 unary      := "-" unary | "!" unary | "&" unary | "*" unary | postfix
-postfix    := primary ("(" [expr ("," expr)*] ")")?
-primary    := INT | FLOAT | BOOL | CHAR | IDENT | "(" expr ")"
+postfix    := primary ("(" [expr ("," expr)*] ")" | "." IDENT)*
+primary    := INT | FLOAT | BOOL | CHAR | IDENT | IDENT "{" [IDENT ":" expr ("," IDENT ":" expr)*] "}" | "(" expr ")"
 ```
 
 ## 型
@@ -59,6 +61,14 @@ primary    := INT | FLOAT | BOOL | CHAR | IDENT | "(" expr ")"
 - `*p = e;`: `p` は `*T`、`e` の型は `T` と一致しなければならない。
 - ポインタの `==` / `!=` は同型同士で可（大小比較は不可）。ポインタ演算は未対応。
 - 複数レベルのポインタ（`**int`）は診断エラー。
+- `struct Name { field: type; ... }` で構造体を宣言する。型として `Name`、ポインタとして `*Name` を使える。
+- 構造体リテラル `Name { field: expr, ... }` は全フィールドを過不足なく指定しなければならない。
+- `p.x`: ベースが `Name` のときはフィールド値を読み、`*Name` のときは自動デリファレンスしてフィールドを読む。
+  ベースが構造体でない場合は診断エラー。未知のフィールドも診断エラー。
+- `p.x = e;` / `q.x = e;`（`q` は `*Name`）でフィールドへ代入できる。型は一致必須。
+- `&x` は変数・フィールド・`*p` のアドレスをとれる（例: `&r.origin` で `*Point`）。
+- 構造体の値渡し・値返しは可。構造体同士の比較（`==`/`!=`）は不可。
+- 自分自身を値メンバに持つ再帰的構造体は診断エラー（ポインタメンバでの自己参照も未対応）。
 
 ## エラー
 
@@ -77,7 +87,7 @@ primary    := INT | FLOAT | BOOL | CHAR | IDENT | "(" expr ")"
 - C の `int` / `float` / `char` / `void` と、その単一レベルポインタ（`int*` → `*int`、
   `const` 修飾子は無視）に対応（プロトタイプ段階）。ポインタ戻り値も対応。
 - 参照 / 複数レベルポインタ / 構造体 / `double` などは未対応で、ミスコンパイルせず
-  診断エラーで失敗する。
+  診断エラーで失敗する（構造体定義の取り込みは未実装）。
 - ヘッダー解析結果は「コンパイラバージョン + ヘッダー内容」の SHA-256 を
   キーに `.shrike-cache/` へキャッシュされ、変更がなければ再解析を省略する。
 - コンパイル結果（IR）も「コンパイラバージョン + ソース + 取り込んだ

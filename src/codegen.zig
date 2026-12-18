@@ -2,17 +2,6 @@ const std = @import("std");
 const ast = @import("ast.zig");
 const sema = @import("sema.zig");
 
-fn llTy(t: ast.Ty) []const u8 {
-  return switch (t) {
-    .Int => "i32",
-    .Float => "float",
-    .Bool => "i1",
-    .Char => "i8",
-    .Void => "void",
-    .PtrInt, .PtrFloat, .PtrBool, .PtrChar, .PtrVoid => "ptr",
-  };
-}
-
 const VarInfo = struct { reg: []const u8, ty: ast.Ty };
 const Val = struct { s: []const u8, ty: ast.Ty };
 
@@ -25,17 +14,46 @@ const Gen = struct {
   fmt: usize = 0,
   vars: std.StringHashMap(VarInfo),
   sigs: *const std.StringHashMap(sema.FuncSig),
+  structs: *const std.StringHashMap(sema.StructInfo),
   terminated: bool = false,
   prefix: []const u8 = "",
 
-  fn init(alloc: std.mem.Allocator, sigs: *const std.StringHashMap(sema.FuncSig)) Gen {
+  fn init(
+    alloc: std.mem.Allocator,
+    sigs: *const std.StringHashMap(sema.FuncSig),
+    structs: *const std.StringHashMap(sema.StructInfo),
+  ) Gen {
     return .{
       .alloc = alloc,
       .body = std.ArrayList(u8).init(alloc),
       .globals = std.ArrayList(u8).init(alloc),
       .vars = std.StringHashMap(VarInfo).init(alloc),
       .sigs = sigs,
+      .structs = structs,
     };
+  }
+
+  fn llTy(self: *Gen, t: ast.Ty) anyerror![]const u8 {
+    switch (t.kind) {
+      .Int => return "i32",
+      .Float => return "float",
+      .Bool => return "i1",
+      .Char => return "i8",
+      .Void => return "void",
+      .PtrInt, .PtrFloat, .PtrBool, .PtrChar, .PtrVoid, .PtrStruct => return "ptr",
+      .Struct => {
+        const si = self.structs.get(t.name) orelse return "{}";
+        var out = std.ArrayList(u8).init(self.alloc);
+        try out.append('{');
+        for (si.fields, 0..) |f, i| {
+          if (i > 0) try out.appendSlice(", ");
+          const ft = try self.llTy(f.ty);
+          try out.appendSlice(ft);
+        }
+        try out.append('}');
+        return out.toOwnedSlice();
+      },
+    }
   }
 
   fn newTmp(self: *Gen) ![]const u8 {
@@ -62,6 +80,14 @@ const Gen = struct {
     return try std.fmt.allocPrint(self.alloc, "@.fmt_{s}_{d}", .{ self.prefix, id });
   }
 
+  fn fieldIndex(self: *Gen, sname: []const u8, fname: []const u8) ?usize {
+    const si = self.structs.get(sname) orelse return null;
+    for (si.fields, 0..) |f, i| {
+      if (std.mem.eql(u8, f.name, fname)) return i;
+    }
+    return null;
+  }
+
   fn emitStmtList(self: *Gen, stmts: []*ast.Stmt) anyerror!void {
     for (stmts) |s| {
       if (self.terminated) return;
@@ -73,25 +99,27 @@ const Gen = struct {
     switch (s.kind) {
       .let => {
         const v = try self.emitExpr(s.value.?);
-        const vi = self.vars.get(s.name) orelse {
-          return;
-        };
-        try self.emit("  store {s} {s}, ptr {s}\n", .{ llTy(vi.ty), v.s, vi.reg });
+        const vi = self.vars.get(s.name) orelse return;
+        const ty = try self.llTy(vi.ty);
+        try self.emit("  store {s} {s}, ptr {s}\n", .{ ty, v.s, vi.reg });
       },
       .assign => {
         if (s.target) |tgt| {
+          const v = try self.emitExpr(s.value.?);
+          const ty = try self.llTy(v.ty);
           if (tgt.kind == .unary and tgt.op == .deref) {
             const pv = try self.emitExpr(tgt.operand.?);
-            const v = try self.emitExpr(s.value.?);
-            try self.emit("  store {s} {s}, ptr {s}\n", .{ llTy(v.ty), v.s, pv.s });
+            try self.emit("  store {s} {s}, ptr {s}\n", .{ ty, v.s, pv.s });
+          } else if (tgt.kind == .field_access) {
+            const addr = try self.emitFieldAddr(tgt);
+            try self.emit("  store {s} {s}, ptr {s}\n", .{ ty, v.s, addr });
           }
           return;
         }
         const v = try self.emitExpr(s.value.?);
-        const vi = self.vars.get(s.name) orelse {
-          return;
-        };
-        try self.emit("  store {s} {s}, ptr {s}\n", .{ llTy(vi.ty), v.s, vi.reg });
+        const vi = self.vars.get(s.name) orelse return;
+        const ty = try self.llTy(vi.ty);
+        try self.emit("  store {s} {s}, ptr {s}\n", .{ ty, v.s, vi.reg });
       },
       .expr_stmt => {
         _ = try self.emitExpr(s.value.?);
@@ -99,7 +127,8 @@ const Gen = struct {
       .return_ => {
         if (s.value) |ve| {
           const v = try self.emitExpr(ve);
-          try self.emit("  ret {s} {s}\n", .{ llTy(v.ty), v.s });
+          const ty = try self.llTy(v.ty);
+          try self.emit("  ret {s} {s}\n", .{ ty, v.s });
         } else {
           try self.emit("  ret void\n", .{});
         }
@@ -144,27 +173,62 @@ const Gen = struct {
     }
   }
 
+  fn emitFieldAddr(self: *Gen, fe: *ast.Expr) anyerror![]const u8 {
+    const base = fe.operand.?;
+    const bt = base.resolved_ty orelse ast.tyInt;
+    const sname = if (bt.kind == .Struct or bt.kind == .PtrStruct) bt.name else "";
+    const idx = self.fieldIndex(sname, fe.text) orelse 0;
+    var base_ptr: []const u8 = "null";
+    if (bt.kind == .PtrStruct) {
+      const pv = try self.emitExpr(base);
+      base_ptr = pv.s;
+    } else {
+      // struct value: address of lvalue
+      if (base.kind == .ident) {
+        const vi = self.vars.get(base.text) orelse return "null";
+        base_ptr = vi.reg;
+      } else if (base.kind == .field_access) {
+        base_ptr = try self.emitFieldAddr(base);
+      } else if (base.kind == .unary and base.op == .deref) {
+        const pv = try self.emitExpr(base.operand.?);
+        base_ptr = pv.s;
+      } else {
+        const v = try self.emitExpr(base);
+        const tmp = try self.newTmp();
+        const st = try self.llTy(base.resolved_ty.?);
+        try self.emit("  {s} = alloca {s}\n", .{ tmp, st });
+        try self.emit("  store {s} {s}, ptr {s}\n", .{ st, v.s, tmp });
+        base_ptr = tmp;
+      }
+    }
+    const st = try self.llTy(.{ .kind = .Struct, .name = sname });
+    const t = try self.newTmp();
+    try self.emit("  {s} = getelementptr inbounds {s}, ptr {s}, i32 0, i32 {d}\n", .{ t, st, base_ptr, idx });
+    return t;
+  }
+
   fn emitExpr(self: *Gen, e: *ast.Expr) anyerror!Val {
     switch (e.kind) {
       .int_lit => {
         const s = try std.fmt.allocPrint(self.alloc, "{d}", .{e.ival});
-        return .{ .s = s, .ty = .Int };
+        return .{ .s = s, .ty = ast.tyInt };
       },
       .float_lit => {
         const s = try std.fmt.allocPrint(self.alloc, "{d:.6}", .{e.fval});
-        return .{ .s = s, .ty = .Float };
+        return .{ .s = s, .ty = ast.tyFloat };
       },
       .bool_lit => {
-        return .{ .s = if (e.bval) "true" else "false", .ty = .Bool };
+        return .{ .s = if (e.bval) "true" else "false", .ty = ast.tyBool };
       },
       .char_lit => {
         const s = try std.fmt.allocPrint(self.alloc, "{d}", .{e.ival});
-        return .{ .s = s, .ty = .Char };
+        return .{ .s = s, .ty = ast.tyChar };
       },
       .ident => {
-        const vi = self.vars.get(e.text) orelse return .{ .s = "0", .ty = .Int };
+        const vi = self.vars.get(e.text) orelse return .{ .s = "0", .ty = ast.tyInt };
         const t = try self.newTmp();
-        try self.emit("  {s} = load {s}, ptr {s}\n", .{ t, llTy(vi.ty), vi.reg });
+        const ty = try self.llTy(vi.ty);
+        try self.emit("  {s} = load {s}, ptr {s}\n", .{ t, ty, vi.reg });
         return .{ .s = t, .ty = vi.ty };
       },
       .unary => {
@@ -175,27 +239,38 @@ const Gen = struct {
               return .{ .s = vi.reg, .ty = ast.ptrTo(vi.ty) };
             }
           }
-          return .{ .s = "null", .ty = .PtrInt };
+          if (op.kind == .field_access) {
+            const addr = try self.emitFieldAddr(op);
+            const fty = op.resolved_ty orelse ast.tyInt;
+            return .{ .s = addr, .ty = ast.ptrTo(fty) };
+          }
+          if (op.kind == .unary and op.op == .deref) {
+            const pv = try self.emitExpr(op.operand.?);
+            return .{ .s = pv.s, .ty = pv.ty };
+          }
+          return .{ .s = "null", .ty = .{ .kind = .PtrVoid } };
         }
         if (e.op == .deref) {
           const v = try self.emitExpr(e.operand.?);
-          const elem = ast.elemTy(v.ty) orelse return .{ .s = "0", .ty = .Int };
+          const elem = ast.elemTy(v.ty) orelse return .{ .s = "0", .ty = ast.tyInt };
           const t = try self.newTmp();
-          try self.emit("  {s} = load {s}, ptr {s}\n", .{ t, llTy(elem), v.s });
+          const et = try self.llTy(elem);
+          try self.emit("  {s} = load {s}, ptr {s}\n", .{ t, et, v.s });
           return .{ .s = t, .ty = elem };
         }
         const v = try self.emitExpr(e.operand.?);
         const t = try self.newTmp();
         if (e.op == .neg) {
-          if (v.ty == .Float) {
+          if (v.ty.kind == .Float) {
             try self.emit("  {s} = fsub float 0.0, {s}\n", .{ t, v.s });
-            return .{ .s = t, .ty = .Float };
+            return .{ .s = t, .ty = ast.tyFloat };
           }
-          try self.emit("  {s} = sub {s} 0, {s}\n", .{ t, llTy(v.ty), v.s });
+          const vt = try self.llTy(v.ty);
+          try self.emit("  {s} = sub {s} 0, {s}\n", .{ t, vt, v.s });
           return .{ .s = t, .ty = v.ty };
         }
         try self.emit("  {s} = xor i1 {s}, true\n", .{ t, v.s });
-        return .{ .s = t, .ty = .Bool };
+        return .{ .s = t, .ty = ast.tyBool };
       },
       .binary => {
         const l = try self.emitExpr(e.lhs.?);
@@ -203,7 +278,7 @@ const Gen = struct {
         const t = try self.newTmp();
         switch (e.op) {
           .add, .sub, .mul, .div, .mod => {
-            if (l.ty == .Float) {
+            if (l.ty.kind == .Float) {
               const ins: []const u8 = switch (e.op) {
                 .add => "fadd",
                 .sub => "fsub",
@@ -212,7 +287,7 @@ const Gen = struct {
                 else => "frem",
               };
               try self.emit("  {s} = {s} float {s}, {s}\n", .{ t, ins, l.s, r.s });
-              return .{ .s = t, .ty = .Float };
+              return .{ .s = t, .ty = ast.tyFloat };
             }
             const ins: []const u8 = switch (e.op) {
               .add => "add",
@@ -221,11 +296,12 @@ const Gen = struct {
               .div => "sdiv",
               else => "srem",
             };
-            try self.emit("  {s} = {s} {s} {s}, {s}\n", .{ t, ins, llTy(l.ty), l.s, r.s });
+            const lt = try self.llTy(l.ty);
+            try self.emit("  {s} = {s} {s} {s}, {s}\n", .{ t, ins, lt, l.s, r.s });
             return .{ .s = t, .ty = l.ty };
           },
           .eq, .ne, .lt, .le, .gt, .ge => {
-            if (l.ty == .Float) {
+            if (l.ty.kind == .Float) {
               const pred: []const u8 = switch (e.op) {
                 .eq => "oeq",
                 .ne => "one",
@@ -235,7 +311,7 @@ const Gen = struct {
                 else => "oge",
               };
               try self.emit("  {s} = fcmp {s} float {s}, {s}\n", .{ t, pred, l.s, r.s });
-            } else if (l.ty == .Bool) {
+            } else if (l.ty.kind == .Bool) {
               const pred: []const u8 = if (e.op == .eq) "eq" else "ne";
               try self.emit("  {s} = icmp {s} i1 {s}, {s}\n", .{ t, pred, l.s, r.s });
             } else {
@@ -247,17 +323,48 @@ const Gen = struct {
                 .gt => "sgt",
                 else => "sge",
               };
-              try self.emit("  {s} = icmp {s} {s} {s}, {s}\n", .{ t, pred, llTy(l.ty), l.s, r.s });
+              const lt = try self.llTy(l.ty);
+              try self.emit("  {s} = icmp {s} {s} {s}, {s}\n", .{ t, pred, lt, l.s, r.s });
             }
-            return .{ .s = t, .ty = .Bool };
+            return .{ .s = t, .ty = ast.tyBool };
           },
           .and_, .or_ => {
             const ins: []const u8 = if (e.op == .and_) "and" else "or";
             try self.emit("  {s} = {s} i1 {s}, {s}\n", .{ t, ins, l.s, r.s });
-            return .{ .s = t, .ty = .Bool };
+            return .{ .s = t, .ty = ast.tyBool };
           },
-          else => return .{ .s = "0", .ty = .Int },
+          else => return .{ .s = "0", .ty = ast.tyInt },
         }
+      },
+      .struct_lit => {
+        const si = self.structs.get(e.text) orelse return .{ .s = "zeroinitializer", .ty = .{ .kind = .Struct, .name = e.text } };
+        const st = try self.llTy(.{ .kind = .Struct, .name = e.text });
+        var acc: []const u8 = "undef";
+        for (si.fields, 0..) |f, i| {
+          var val: ?*ast.Expr = null;
+          for (e.field_names.items, 0..) |fnm, k| {
+            if (std.mem.eql(u8, fnm, f.name) and k < e.args.items.len) {
+              val = e.args.items[k];
+              break;
+            }
+          }
+          if (val) |ve| {
+            const v = try self.emitExpr(ve);
+            const nt = try self.newTmp();
+            const ft = try self.llTy(f.ty);
+            try self.emit("  {s} = insertvalue {s} {s}, {s} {s}, {d}\n", .{ nt, st, acc, ft, v.s, i });
+            acc = nt;
+          }
+        }
+        return .{ .s = acc, .ty = .{ .kind = .Struct, .name = e.text } };
+      },
+      .field_access => {
+        const fty = e.resolved_ty orelse ast.tyInt;
+        const addr = try self.emitFieldAddr(e);
+        const t = try self.newTmp();
+        const ft = try self.llTy(fty);
+        try self.emit("  {s} = load {s}, ptr {s}\n", .{ t, ft, addr });
+        return .{ .s = t, .ty = fty };
       },
       .call => {
         if (std.mem.eql(u8, e.text, "print")) {
@@ -265,17 +372,17 @@ const Gen = struct {
           const id = self.fmt;
           self.fmt += 1;
           const gname = try self.fmtName(id);
-          if (v.ty == .Float) {
+          if (v.ty.kind == .Float) {
             const dbl = try self.newTmp();
             try self.emit("  {s} = fpext float {s} to double\n", .{ dbl, v.s });
             try self.emitGlobal("  {s} = private unnamed_addr constant [6 x i8] c\"%.6f\\0A\\00\"\n", .{gname});
             try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, double {s})\n", .{ self.prefix, id, gname, dbl });
-          } else if (v.ty == .Bool) {
+          } else if (v.ty.kind == .Bool) {
             const z = try self.newTmp();
             try self.emit("  {s} = zext i1 {s} to i32\n", .{ z, v.s });
             try self.emitGlobal("  {s} = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n", .{gname});
             try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, i32 {s})\n", .{ self.prefix, id, gname, z });
-          } else if (v.ty == .Char) {
+          } else if (v.ty.kind == .Char) {
             const z = try self.newTmp();
             try self.emit("  {s} = zext i8 {s} to i32\n", .{ z, v.s });
             try self.emitGlobal("  {s} = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n", .{gname});
@@ -284,21 +391,23 @@ const Gen = struct {
             try self.emitGlobal("  {s} = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n", .{gname});
             try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, i32 {s})\n", .{ self.prefix, id, gname, v.s });
           }
-          return .{ .s = "0", .ty = .Void };
+          return .{ .s = "0", .ty = ast.tyVoid };
         }
-        const sig = self.sigs.get(e.text) orelse return .{ .s = "0", .ty = .Int };
+        const sig = self.sigs.get(e.text) orelse return .{ .s = "0", .ty = ast.tyInt };
         var arg_buf = std.ArrayList(u8).init(self.alloc);
         for (e.args.items, 0..) |a, i| {
           const v = try self.emitExpr(a);
           if (i > 0) try arg_buf.appendSlice(", ");
-          try arg_buf.writer().print("{s} {s}", .{ llTy(v.ty), v.s });
+          const vt = try self.llTy(v.ty);
+          try arg_buf.writer().print("{s} {s}", .{ vt, v.s });
         }
         const t = try self.newTmp();
-        if (sig.retTy == .Void) {
+        if (sig.retTy.kind == .Void) {
           try self.emit("  call void @{s}({s})\n", .{ e.text, arg_buf.items });
-          return .{ .s = "0", .ty = .Void };
+          return .{ .s = "0", .ty = ast.tyVoid };
         }
-        try self.emit("  {s} = call {s} @{s}({s})\n", .{ t, llTy(sig.retTy), e.text, arg_buf.items });
+        const rt = try self.llTy(sig.retTy);
+        try self.emit("  {s} = call {s} @{s}({s})\n", .{ t, rt, e.text, arg_buf.items });
         return .{ .s = t, .ty = sig.retTy };
       },
     }
@@ -309,9 +418,10 @@ const Gen = struct {
       switch (s.kind) {
         .let => {
           if (self.vars.contains(s.name)) continue;
-          const ty = fnVars.get(s.name) orelse ast.Ty.Int;
+          const ty = fnVars.get(s.name) orelse ast.tyInt;
           const reg = try std.fmt.allocPrint(self.alloc, "%v_{s}", .{s.name});
-          try self.emit("  {s} = alloca {s}\n", .{ reg, llTy(ty) });
+          const lt = try self.llTy(ty);
+          try self.emit("  {s} = alloca {s}\n", .{ reg, lt });
           try self.vars.put(s.name, .{ .reg = reg, .ty = ty });
         },
         .if_ => {
@@ -332,27 +442,32 @@ const Gen = struct {
     self.terminated = false;
 
     if (f.is_extern) {
-      try self.emit("declare {s} @{s}(", .{ llTy(f.retTy), f.name });
+      const rt = try self.llTy(f.retTy);
+      try self.emit("declare {s} @{s}(", .{ rt, f.name });
       for (f.params.items, 0..) |p, i| {
         if (i > 0) try self.emit(", ", .{});
-        try self.emit("{s}", .{llTy(p.ty)});
+        const pt = try self.llTy(p.ty);
+        try self.emit("{s}", .{pt});
       }
       try self.emit(")\n", .{});
       return self.body.toOwnedSlice();
     }
 
-    try self.emit("define {s} @{s}(", .{ llTy(f.retTy), f.name });
+    const ret_s = try self.llTy(f.retTy);
+    try self.emit("define {s} @{s}(", .{ ret_s, f.name });
     for (f.params.items, 0..) |p, i| {
       if (i > 0) try self.emit(", ", .{});
-      try self.emit("{s} %p_{s}", .{ llTy(p.ty), p.name });
+      const pt = try self.llTy(p.ty);
+      try self.emit("{s} %p_{s}", .{ pt, p.name });
     }
     try self.emit(") {{\n", .{});
     try self.emit("entry:\n", .{});
 
     for (f.params.items) |p| {
       const reg = try std.fmt.allocPrint(self.alloc, "%v_{s}", .{p.name});
-      try self.emit("  {s} = alloca {s}\n", .{ reg, llTy(p.ty) });
-      try self.emit("  store {s} %p_{s}, ptr {s}\n", .{ llTy(p.ty), p.name, reg });
+      const pt = try self.llTy(p.ty);
+      try self.emit("  {s} = alloca {s}\n", .{ reg, pt });
+      try self.emit("  store {s} %p_{s}, ptr {s}\n", .{ pt, p.name, reg });
       try self.vars.put(p.name, .{ .reg = reg, .ty = p.ty });
     }
 
@@ -360,12 +475,20 @@ const Gen = struct {
     try self.emitStmtList(f.body.items);
 
     if (!self.terminated) {
-      if (f.retTy == .Void) {
+      if (f.retTy.kind == .Void) {
         try self.emit("  ret void\n", .{});
-      } else if (f.retTy == .Float) {
+      } else if (f.retTy.kind == .Float) {
         try self.emit("  ret float 0.0\n", .{});
+      } else if (f.retTy.kind == .Bool) {
+        try self.emit("  ret i1 false\n", .{});
+      } else if (f.retTy.kind == .Char) {
+        try self.emit("  ret i8 0\n", .{});
+      } else if (f.retTy.kind == .Struct) {
+        try self.emit("  ret {s} zeroinitializer\n", .{ret_s});
+      } else if (ast.isPtr(f.retTy)) {
+        try self.emit("  ret ptr null\n", .{});
       } else {
-        try self.emit("  ret {s} 0\n", .{llTy(f.retTy)});
+        try self.emit("  ret i32 0\n", .{});
       }
     }
     try self.emit("}}\n", .{});
@@ -387,7 +510,7 @@ pub fn compileFunction(
   idx: usize,
   prefix: []const u8,
 ) anyerror![]const u8 {
-  var g = Gen.init(alloc, &checked.sigs);
+  var g = Gen.init(alloc, &checked.sigs, &checked.structs);
   g.prefix = prefix;
   const body = try g.emitFunction(f, &checked.fnVars.items[idx]);
   var out = std.ArrayList(u8).init(alloc);
@@ -407,7 +530,3 @@ pub fn generate(alloc: std.mem.Allocator, funcs: []ast.Function, checked: *const
   }
   return out.toOwnedSlice();
 }
-
-
-
-

@@ -1,4 +1,5 @@
 const std = @import("std");
+const ast = @import("ast.zig");
 const lexer = @import("lexer.zig");
 const parser = @import("parser.zig");
 const sema = @import("sema.zig");
@@ -6,7 +7,7 @@ const codegen = @import("codegen.zig");
 const cppimport = @import("cppimport.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.3.0";
+const COMPILER_VERSION = "shrike-0.4.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {
@@ -39,9 +40,9 @@ fn sigString(alloc: std.mem.Allocator, name: []const u8, sig: sema.FuncSig) ![]c
   try w.print("sig:{s}(", .{name});
   for (sig.params, 0..) |p, i| {
     if (i > 0) try out.append(',');
-    try w.writeAll(@tagName(p));
+    try w.writeAll(try ast.tyName(alloc, p));
   }
-  try w.print(")->{s}", .{@tagName(sig.retTy)});
+  try w.print(")->{s}", .{try ast.tyName(alloc, sig.retTy)});
   return out.toOwnedSlice();
 }
 
@@ -173,6 +174,7 @@ pub fn main() !void {
     }
     if (had_error) std.process.exit(1);
     for (bfuncs.items) |bf| try funcs.append(bf);
+    for (bp.structs.items) |sd| try p.structs.append(sd);
   }
   t_import = clockNow(&clock) - ck;
 
@@ -183,6 +185,8 @@ pub fn main() !void {
   try key_parts.append("compile");
   try key_parts.append(src);
   for (import_hashes.items) |h| try key_parts.append(h);
+  const structs_text = try fnkey.serializeStructs(alloc, p.structs.items);
+  try key_parts.append(structs_text);
   const key = try cacheKey(alloc, key_parts.items);
   std.fs.cwd().makePath(cache_dir) catch {};
   const cc_path = try std.fmt.allocPrint(alloc, "{s}/cc-{s}.ll", .{ cache_dir, key });
@@ -201,7 +205,7 @@ pub fn main() !void {
   t_cache = clockNow(&clock) - ck;
 
   ck = clockNow(&clock);
-  var checked = try sema.analyze(alloc, &funcs);
+  var checked = try sema.analyze(alloc, &funcs, p.structs.items);
   for (checked.errors.items) |er| {
     std.debug.print("error: {s}\n", .{er});
     had_error = true;
@@ -230,6 +234,7 @@ pub fn main() !void {
     try fk_parts.append(COMPILER_VERSION);
     try fk_parts.append("fnhash");
     try fk_parts.append(ser);
+    try fk_parts.append(structs_text);
     for (callee_names.items) |cn| {
       if (checked.sigs.get(cn)) |sig| {
         try fk_parts.append(try sigString(alloc, cn, sig));
