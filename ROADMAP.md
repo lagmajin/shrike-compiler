@@ -38,7 +38,10 @@ C ヘッダーのポインタ引数・戻り値取り込み（`const` 修飾子�
 (ソース + import ヘッダーハッシュ + コンパイラバージョン)、
 関数単位の IR キャッシュ (関数シリアライズ + 呼び出し先シグネチャ依存の
 キーで変更のない関数をスキップ)、コンパイル時間のフェーズ別計測 (`--time`)、
-常駐コンパイラ (`shrike serve`: stdin 経由で複数コンパイル要求を処理)。
+常駐コンパイラ (`shrike serve`: stdin 経由で複数コンパイル要求を処理)、
+`shrike build` による IR 生成 + リンクドライバ連携 (`-I`/`-L`/`-l`)。
+vcpkg 風レイアウトの C API ライブラリと C++ `extern "C"` ブリッジの
+隔離パターンをテストで実証済み。
 永続モジュール (ディスク上の AST/型情報のメモリマップ読み込み)・
 複数ファイルの依存グラフはこれから。
 
@@ -51,8 +54,10 @@ C ヘッダーのポインタ引数・戻り値取り込み（`const` 修飾子�
 診断エラー（未対応型/ポインタ引数）。さらに `--clang` で Clang の JSON AST を
 使う Importer を追加（struct/enum/typedef/配列/不透明ハンドル/関数宣言/double、
 quoted #include の型収集、依存ヘッダーのハッシュ検証付きキャッシュ、
-`zig cc -Xclang -ast-dump=json` を利用）。C++ クラス・MSVC ABI・COM・
-ラッパー生成・Vulkan/DX12 実ヘッダーの完全対応はこれから。
+`zig cc -Xclang -ast-dump=json` を利用、`-I` include パス対応、到達可能性フィルタで
+stdint 等の CRT 内部型を除外、vcpkg の include/lib を `shrike build` で直接指定可能）、
+C++ 側 `extern "C"` ブリッジ + 静的ライブラリによる隔離パターンを実装・実証済み。
+C++ クラス・MSVC ABI・COM・自動ラッパー生成・Vulkan/DX12 実ヘッダーの完全対応はこれから。
 
 ## Phase 5以降: 言語拡張、GPU、実用化
 

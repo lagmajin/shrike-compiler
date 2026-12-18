@@ -286,6 +286,76 @@ if ($serveText -match "ready" -and $serveText -match "ok" -and $serveText -match
   Fail "serve mode" "out=$serveText"
 }
 
+# vcpkg-style C API library: -I/--include, -L/-l, shrike build
+$vcpkgLib = Join-Path $build "vcpkg_lib"
+New-Item -ItemType Directory -Force -Path $vcpkgLib | Out-Null
+$mathObj = Join-Path $build "mathlib.o"
+$mathLib = Join-Path $vcpkgLib "libmathlib.a"
+& $zig cc -c (Join-Path $root "tests\vcpkg_sim\src\mathlib.c") -o $mathObj 2>$null | Out-Null
+if ($LASTEXITCODE -ne 0) {
+  Fail "vcpkg C API build/run" "cc failed"
+} else {
+  & $zig ar rcs $mathLib $mathObj 2>$null | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    Fail "vcpkg C API build/run" "ar failed"
+  } else {
+    $vCache = Join-Path $build "vcpkgcache"
+    if (Test-Path $vCache) { Remove-Item -Recurse -Force $vCache }
+    $vExe = Join-Path $build "vcpkg_c_app.exe"
+    $vErr = (& $shrike build "tests\vcpkg_c_app.sk" -o $vExe --clang $zig -I "tests\vcpkg_sim\installed\x64-windows\include" -L $vcpkgLib -l mathlib --cache $vCache 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0) {
+      Fail "vcpkg C API build/run" "build failed: $vErr"
+    } else {
+      $actual = (@(& $vExe) -join "`n").Trim()
+      if ($actual -eq "4000000001`n7.250000") { Pass "vcpkg C API build/run" } else { Fail "vcpkg C API build/run" "actual=[$actual]" }
+    }
+  }
+}
+
+# C++ bridge isolation: extern "C" wrapper + static lib
+$bridgeDir = Join-Path $root "tests\cpp_bridge"
+$counterO = Join-Path $build "counter.o"
+$bridgeO = Join-Path $build "counter_bridge.o"
+$counterLib = Join-Path $vcpkgLib "libcounter.a"
+& $zig c++ -fno-exceptions -fno-rtti -c (Join-Path $bridgeDir "counter.cpp") -o $counterO 2>$null | Out-Null
+$ccOk = $LASTEXITCODE -eq 0
+if ($ccOk) {
+  & $zig c++ -fno-exceptions -fno-rtti -c (Join-Path $bridgeDir "counter_bridge.cpp") -o $bridgeO 2>$null | Out-Null
+  $ccOk = $LASTEXITCODE -eq 0
+}
+if (-not $ccOk) {
+  Fail "C++ bridge build/run" "c++ compile failed"
+} else {
+  & $zig ar rcs $counterLib $counterO $bridgeO 2>$null | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    Fail "C++ bridge build/run" "ar failed"
+  } else {
+    $brCache = Join-Path $build "bridgecache"
+    if (Test-Path $brCache) { Remove-Item -Recurse -Force $brCache }
+    $brExe = Join-Path $build "cpp_bridge_app.exe"
+    $brErr = (& $shrike build "tests\foreign_cpp_bridge.sk" -o $brExe --clang $zig -I "tests\cpp_bridge" -L $vcpkgLib -l counter --cache $brCache 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0) {
+      Fail "C++ bridge build/run" "build failed: $brErr"
+    } else {
+      $actual = (@(& $brExe) -join "`n").Trim()
+      if ($actual -eq "15`n22`n22") { Pass "C++ bridge build/run" } else { Fail "C++ bridge build/run" "actual=[$actual]" }
+    }
+  }
+}
+
+# Clang importer reachability filtering (header with <stdint.h> must not pull CRT structs)
+$mathBind = Join-Path $build "mathlib_bind.sk"
+$mi = (& $shrike import "tests\vcpkg_sim\installed\x64-windows\include\mathlib.h" --clang $zig --cache $clangCache -I "tests\vcpkg_sim\installed\x64-windows\include" -o $mathBind 2>&1 | Out-String)
+$mathText = if (Test-Path $mathBind) { Get-Content -Raw $mathBind } else { "" }
+if ($mi -match "cache (hit|miss)" -and
+    $mathText -match [regex]::Escape("extern fn math_add_u32(a: uint, b: uint) -> uint;") -and
+    $mathText -match [regex]::Escape("extern fn math_weighted(a: double, b: double) -> double;") -and
+    $mathText -notmatch "threadlocale") {
+  Pass "clang-import stdint reachability filtering"
+} else {
+  Fail "clang-import stdint reachability filtering" "out=$mi bind=$mathText"
+}
+
 Write-Host ""
 Write-Host "passed=$($script:passed) failed=$($script:failed)"
 if ($script:failed -gt 0) { exit 1 }

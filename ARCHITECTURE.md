@@ -46,6 +46,10 @@ tests/
   use_foreign.sk   -- 外部 C 関数呼び出し（手動バインディング）
   use_foreign_import.sk -- import 文による外部 C 関数呼び出し
   incremental/     -- 関数単位差分コンパイル確認用サンプル (a/b/c/d_sigchange)
+  vcpkg_sim/       -- vcpkg 風レイアウト (installed/x64-windows/{include,src}) の C ライブラリ
+  vcpkg_c_app.sk   -- vcpkg 風 C API ライブラリを取り込むアプリ (-I/-L/-l)
+  cpp_bridge/      -- C++ クラス + extern "C" ブリッジ + C ヘッダー (隔離パターン)
+  foreign_cpp_bridge.sk -- C++ ブリッジ経由で C++ ライブラリを呼ぶアプリ
   cpp_dep/
     fastmath.h     -- 隔離対象の C ヘッダー
     fastmath.c     -- 隔離対象の C 実装
@@ -92,17 +96,21 @@ Clang Importer (`--clang <zig-or-clang>`):
 
 ```
 header.h
-  -> <cc> [-cc] -fsyntax-only -Xclang -ast-dump=json -x c header.h
-  -> std.json で AST を走査
+  -> <cc> [-cc] -fsyntax-only -Xclang -ast-dump=json -x c [-I dir]... header.h
+  -> std.json で AST を走査（loc.file の継承を追跡し対象ヘッダー判定）
        - TypedefDecl  -> typedef 解決表 (全ファイルから収集、__ 始まりは除外)
-       - RecordDecl   -> struct 定義/不透明前方宣言 (union は診断)
-       - EnumDecl     -> enum 値（ConstantExpr.value、暗黙値は自動採番）
+       - RecordDecl   -> struct 定義/不透明前方宣言 (union は診断、in_header を記録)
+       - EnumDecl     -> enum 値（ConstantExpr.value、暗黙値は自動採番、in_header を記録）
        - FunctionDecl -> 戻り値型・ParmVarDecl（対象ヘッダーのみ、static/可変長は除外・診断）
        - 出現した loc.file を依存ファイルとして記録
+  -> 到達可能性フィルタ (markReachable):
+       対象ヘッダー由来の型と関数シグネチャから参照される型だけをマークし、
+       フィールド型を変換してキャッシュ（include 先の無関係な CRT 構造体を出力しない）
   -> C の qualType 文字列を Shrike 型へ変換（const/volatile 除去、配列、*、struct/enum/typedef、
-     double 対応）
+     double/unsigned/short 未対応診断）
   -> bindings.sk を生成し .shrike-cache/clang-<hash>.bind へ保存
        形式: "#shrike-clang-cache-v2" + "dep <sha256> <path>" 行 + "#bindings" + 本文
+       キー: sha256("shrike-clangimport-v4" + header 内容 + -I ディレクトリ列)
        読み込み時に全依存ファイルの SHA-256 を再検証し、変わっていれば cache miss
 ```
 
@@ -167,6 +175,16 @@ header.h
   黙って通さず診断エラーにする。
 - `import "header.h";` はパーサがパスを収集し、main が解決する。バインディングは
   通常の Shrike ソース（`extern fn` 列）としてパースして関数表に合流させる。
+  パス解決はソースディレクトリ優先、見つからなければ `-I`/`--include` の順に探索する。
+- ビルド/リンクは `shrike build` が `compileOne` で IR を生成した後、リンクドライバ
+  （`--cc`、未指定なら `--clang`、それも無ければ `zig`）を起動する。`-L`/`-l` を
+  そのまま渡し、子プロセスの stdout/stderr は継承する。
+- vcpkg などの C++ 依存は、C ヘッダーだけを `import` し、C++ 側の薄い
+  `extern "C"` ブリッジを静的ライブラリに焼き込む（隔離境界）。ブリッジは
+  `malloc` + placement new + 明示デストラクタ、`-fno-exceptions -fno-rtti` で
+  ビルドし、Shrike の C リンクに C++ ランタイム依存を持ち込まない。
+  C++ ヘッダーの再解析はライブラリ更新時のみで、毎ビルドでは Clang Importer の
+  対象 C ヘッダー（と依存ハッシュ）だけを扱う。
 - コンパイル全体の結果もコンテンツアドレスでキャッシュする。キーには
   コンパイラバージョン（`COMPILER_VERSION`）を含め、コンパイラ更新時に
   古い IR が再利用されないようにする。
@@ -195,7 +213,7 @@ header.h
      `zig cc` は `-Xclang -ast-dump=json` 時に終了コード非 0 を返すことがあるため、
      stdout が JSON として解釈できれば成功とみなす。
   Phase 4 で Clang Importer を本線（C++ クラス・MSVC ABI・COM 対応）へ拡張する。
-  解析器バージョンは `shrike-cppimport-v6` / `shrike-clangimport-v2`。
+  解析器バージョンは `shrike-cppimport-v6` / `shrike-clangimport-v4`。
 - コンパイルキャッシュは単一ソース前提のファイル単位キャッシュ + 関数単位 IR
   キャッシュ。依存キーには呼び出し先シグネチャ・import ハッシュ・コンパイラ
   バージョンを含める。Phase 3 で複数モジュール・依存グラフ管理・常駐化へ拡張する。

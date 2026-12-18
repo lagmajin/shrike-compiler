@@ -1,0 +1,7 @@
+import "mathlib.h";
+
+fn main() -> int {
+  print(math_add_u32(4000000000, 1));
+  print(math_weighted(2.0d, 3.5d));
+  return 0;
+}

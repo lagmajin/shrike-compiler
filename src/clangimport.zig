@@ -4,16 +4,22 @@ const cppimport = @import("cppimport.zig");
 const RawParam = struct { name: []const u8, raw: []const u8 };
 const RawField = struct { name: []const u8, raw: []const u8 };
 const EnumItem = struct { name: []const u8, value: ?i64 };
+const ConvField = struct { name: []const u8, ty: []const u8 };
+const ConvParam = struct { name: []const u8, ty: []const u8 };
+const FnOut = struct { name: []const u8, ret: []const u8, params: std.ArrayList(ConvParam) };
+const MarkItem = struct { is_enum: bool, name: []const u8 };
 
 const RecordInfo = struct {
   name: []const u8,
   complete: bool,
   is_union: bool = false,
+  in_header: bool = false,
   fields: std.ArrayList(RawField),
 };
 
 const EnumInfo = struct {
   name: []const u8,
+  in_header: bool = false,
   items: std.ArrayList(EnumItem),
 };
 
@@ -41,6 +47,21 @@ const Ctx = struct {
   funcs: std.ArrayList(FuncInfo),
   deps: std.StringHashMap(void),
   header_abs: []const u8,
+  last_file: []const u8 = "",
+  last_is_header: bool = false,
+  marked_structs: std.StringHashMap(void),
+  marked_enums: std.StringHashMap(void),
+  mark_queue: std.ArrayList(MarkItem),
+  conv_fields: std.StringHashMap([]ConvField),
+  fn_outs: std.ArrayList(FnOut),
+
+  fn markType(self: *Ctx, is_enum: bool, name: []const u8) void {
+    if (name.len == 0) return;
+    const map = if (is_enum) &self.marked_enums else &self.marked_structs;
+    if (map.contains(name)) return;
+    map.put(name, {}) catch return;
+    self.mark_queue.append(.{ .is_enum = is_enum, .name = name }) catch {};
+  }
 
   fn err(self: *Ctx, msg: []const u8) void {
     self.errors.append(msg) catch {};
@@ -184,10 +205,13 @@ fn convertType(ctx: *Ctx, raw_in: []const u8, depth: usize) !?[]const u8 {
   var base: []const u8 = undefined;
   if (std.mem.startsWith(u8, s, "struct ")) {
     base = try ctx.alloc.dupe(u8, std.mem.trim(u8, s[7..], " "));
+    ctx.markType(false, base);
   } else if (std.mem.startsWith(u8, s, "union ")) {
     ctx.errFmt("union types are not supported: '{s}'", .{raw_in});
     return null;
   } else if (std.mem.startsWith(u8, s, "enum ")) {
+    const ename = std.mem.trim(u8, s[5..], " ");
+    ctx.markType(true, ename);
     base = "int";
   } else if (ctx.typedefs.get(s)) |td_raw| {
     const converted = try convertType(ctx, td_raw, depth + 1) orelse return null;
@@ -241,13 +265,7 @@ fn collectFunc(ctx: *Ctx, obj: std.json.ObjectMap) !void {
   const is_static = if (getStr(obj, "storageClass")) |sc| std.mem.eql(u8, sc, "static") else false;
   if (is_static) return;
 
-  var in_header = true;
-  if (getObj(obj, "loc")) |loc| {
-    if (getStr(loc, "file")) |f| {
-      in_header = samePath(ctx.alloc, f, ctx.header_abs);
-    }
-  }
-  if (!in_header) return;
+  if (!ctx.last_is_header) return;
 
   const type_obj = getObj(obj, "type") orelse return;
   const qual = getStr(type_obj, "qualType") orelse return;
@@ -284,7 +302,7 @@ fn collectFunc(ctx: *Ctx, obj: std.json.ObjectMap) !void {
     .params = params,
     .variadic = variadic,
     .is_static = is_static,
-    .in_header = in_header,
+    .in_header = ctx.last_is_header,
   });
 }
 
@@ -292,7 +310,11 @@ fn collectDecl(ctx: *Ctx, node: std.json.Value) anyerror!void {
   switch (node) {
     .object => |obj| {
       if (getObj(obj, "loc")) |loc| {
-        if (getStr(loc, "file")) |f| ctx.recordDep(f);
+        if (getStr(loc, "file")) |f| {
+          ctx.recordDep(f);
+          ctx.last_file = f;
+          ctx.last_is_header = samePath(ctx.alloc, f, ctx.header_abs);
+        }
       }
       const kind = getStr(obj, "kind") orelse return;
       if (std.mem.eql(u8, kind, "TranslationUnitDecl") or std.mem.eql(u8, kind, "LinkageSpecDecl") or
@@ -337,10 +359,22 @@ fn collectDecl(ctx: *Ctx, node: std.json.Value) anyerror!void {
         }
         const gop = try ctx.records.getOrPut(name);
         if (!gop.found_existing) {
-          gop.value_ptr.* = .{ .name = name, .complete = complete, .is_union = is_union, .fields = fields };
+          gop.value_ptr.* = .{
+            .name = name,
+            .complete = complete,
+            .is_union = is_union,
+            .in_header = ctx.last_is_header,
+            .fields = fields,
+          };
           try ctx.type_order.append(.{ .is_enum = false, .name = name });
         } else if (complete and !gop.value_ptr.complete) {
-          gop.value_ptr.* = .{ .name = name, .complete = complete, .is_union = is_union, .fields = fields };
+          gop.value_ptr.* = .{
+            .name = name,
+            .complete = complete,
+            .is_union = is_union,
+            .in_header = gop.value_ptr.in_header or ctx.last_is_header,
+            .fields = fields,
+          };
         }
         return;
       }
@@ -376,7 +410,7 @@ fn collectDecl(ctx: *Ctx, node: std.json.Value) anyerror!void {
         }
         const gop = try ctx.enums.getOrPut(name);
         if (!gop.found_existing) {
-          gop.value_ptr.* = .{ .name = name, .items = items };
+          gop.value_ptr.* = .{ .name = name, .in_header = ctx.last_is_header, .items = items };
           try ctx.type_order.append(.{ .is_enum = true, .name = name });
         }
         return;
@@ -390,11 +424,56 @@ fn collectDecl(ctx: *Ctx, node: std.json.Value) anyerror!void {
   }
 }
 
-fn emitBindings(ctx: *Ctx, out: *std.ArrayList(u8)) !void {
-  const w = out.writer();
-  // Types
+fn markReachable(ctx: *Ctx) !void {
+  // Mark all types defined in the target header.
   for (ctx.type_order.items) |to| {
     if (to.is_enum) {
+      if (ctx.enums.get(to.name)) |ei| {
+        if (ei.in_header) ctx.markType(true, to.name);
+      }
+    } else {
+      if (ctx.records.get(to.name)) |ri| {
+        if (ri.in_header) ctx.markType(false, to.name);
+      }
+    }
+  }
+  // Convert header functions; this marks types referenced from signatures.
+  for (ctx.funcs.items) |f| {
+    if (f.variadic) {
+      ctx.errFmt("variadic function '{s}' is not supported", .{f.name});
+      continue;
+    }
+    const ret = try convertType(ctx, f.ret_raw, 0) orelse continue;
+    var params = std.ArrayList(ConvParam).init(ctx.alloc);
+    for (f.params.items, 0..) |p, i| {
+      const pty = try convertType(ctx, p.raw, 0) orelse continue;
+      var name_buf: [16]u8 = undefined;
+      const pname = if (p.name.len > 0) p.name else try std.fmt.bufPrint(&name_buf, "a{d}", .{i});
+      try params.append(.{ .name = pname, .ty = pty });
+    }
+    try ctx.fn_outs.append(.{ .name = f.name, .ret = ret, .params = params });
+  }
+  // Convert fields of marked structs (transitively marking referenced types).
+  var qi: usize = 0;
+  while (qi < ctx.mark_queue.items.len) : (qi += 1) {
+    const item = ctx.mark_queue.items[qi];
+    if (item.is_enum) continue;
+    const ri = ctx.records.get(item.name) orelse continue;
+    if (!ri.complete) continue;
+    var fields = std.ArrayList(ConvField).init(ctx.alloc);
+    for (ri.fields.items) |f| {
+      const ty = try convertType(ctx, f.raw, 0) orelse continue;
+      try fields.append(.{ .name = f.name, .ty = ty });
+    }
+    try ctx.conv_fields.put(item.name, try fields.toOwnedSlice());
+  }
+}
+
+fn emitBindings(ctx: *Ctx, out: *std.ArrayList(u8)) !void {
+  const w = out.writer();
+  for (ctx.type_order.items) |to| {
+    if (to.is_enum) {
+      if (!ctx.marked_enums.contains(to.name)) continue;
       const ei = ctx.enums.get(to.name) orelse continue;
       try w.print("enum {s} {{\n", .{ei.name});
       var next_val: i64 = 0;
@@ -405,6 +484,7 @@ fn emitBindings(ctx: *Ctx, out: *std.ArrayList(u8)) !void {
       }
       try out.appendSlice("};\n");
     } else {
+      if (!ctx.marked_structs.contains(to.name)) continue;
       const ri = ctx.records.get(to.name) orelse continue;
       if (ri.is_union) {
         ctx.errFmt("union '{s}' is not supported", .{ri.name});
@@ -412,32 +492,22 @@ fn emitBindings(ctx: *Ctx, out: *std.ArrayList(u8)) !void {
       }
       try w.print("struct {s} {{\n", .{ri.name});
       if (ri.complete) {
-        for (ri.fields.items) |f| {
-          const ty = try convertType(ctx, f.raw, 0) orelse continue;
-          try w.print("  {s}: {s};\n", .{ f.name, ty });
+        if (ctx.conv_fields.get(ri.name)) |fields| {
+          for (fields) |f| {
+            try w.print("  {s}: {s};\n", .{ f.name, f.ty });
+          }
         }
       }
       try out.appendSlice("};\n");
     }
   }
-  // Functions
-  for (ctx.funcs.items) |*f| {
-    if (f.variadic) {
-      ctx.errFmt("variadic function '{s}' is not supported", .{f.name});
-      continue;
+  for (ctx.fn_outs.items) |fo| {
+    try w.print("extern fn {s}(", .{fo.name});
+    for (fo.params.items, 0..) |p, i| {
+      if (i > 0) try out.appendSlice(", ");
+      try w.print("{s}: {s}", .{ p.name, p.ty });
     }
-    const ret = try convertType(ctx, f.ret_raw, 0) orelse continue;
-    var args = std.ArrayList(u8).init(ctx.alloc);
-    for (f.params.items, 0..) |p, i| {
-      const pty = try convertType(ctx, p.raw, 0) orelse {
-        continue;
-      };
-      if (i > 0) try args.appendSlice(", ");
-      var name_buf: [16]u8 = undefined;
-      const pname = if (p.name.len > 0) p.name else try std.fmt.bufPrint(&name_buf, "a{d}", .{i});
-      try args.writer().print("{s}: {s}", .{ pname, pty });
-    }
-    try w.print("extern fn {s}({s}) -> {s};\n", .{ f.name, args.items, ret });
+    try w.print(") -> {s};\n", .{fo.ret});
   }
 }
 
@@ -482,11 +552,16 @@ pub fn importHeaderClang(
   header_text: []const u8,
   cache_dir: []const u8,
   cc_cmd: []const []const u8,
+  include_dirs: []const []const u8,
 ) !cppimport.ImportResult {
-  const version = "shrike-clangimport-v2";
+  const version = "shrike-clangimport-v4";
   var hasher = std.crypto.hash.sha2.Sha256.init(.{});
   hasher.update(version);
   hasher.update(header_text);
+  for (include_dirs) |dir| {
+    hasher.update("\x00-I\x00");
+    hasher.update(dir);
+  }
   var digest: [32]u8 = undefined;
   hasher.final(&digest);
   const hex_arr = std.fmt.bytesToHex(digest, .lower);
@@ -515,6 +590,10 @@ pub fn importHeaderClang(
   try argv.append("-ast-dump=json");
   try argv.append("-x");
   try argv.append("c");
+  for (include_dirs) |dir| {
+    try argv.append("-I");
+    try argv.append(dir);
+  }
   try argv.append(header_path);
 
   const run = std.process.Child.run(.{
@@ -549,6 +628,11 @@ pub fn importHeaderClang(
     .funcs = std.ArrayList(FuncInfo).init(alloc),
     .deps = std.StringHashMap(void).init(alloc),
     .header_abs = header_abs,
+    .marked_structs = std.StringHashMap(void).init(alloc),
+    .marked_enums = std.StringHashMap(void).init(alloc),
+    .mark_queue = std.ArrayList(MarkItem).init(alloc),
+    .conv_fields = std.StringHashMap([]ConvField).init(alloc),
+    .fn_outs = std.ArrayList(FnOut).init(alloc),
   };
   ctx.recordDep(header_abs);
 
@@ -558,6 +642,7 @@ pub fn importHeaderClang(
   };
 
   try collectDecl(&ctx, parsed.value);
+  try markReachable(&ctx);
 
   var out = std.ArrayList(u8).init(alloc);
   try emitBindings(&ctx, &out);

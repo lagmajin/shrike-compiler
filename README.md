@@ -72,6 +72,57 @@ build\sample.exe
 - `--time`: フェーズ別の所要時間を stderr に出力
 - `--clang <zig-or-clang>`: `import` 文の C ヘッダー解決に Clang Importer を使う
   （Zig の実行ファイルを渡すと自動で `zig cc` として呼び出す）
+- `-I <dir>` / `--include <dir>`（複数可）: `import "header.h";` をソースディレクトリで
+  見つけられない場合の検索ディレクトリ。Clang Importer にも `-I` として渡す
+
+### ビルド + リンク (`shrike build`)
+
+IR 生成からネイティブ実行ファイルのリンクまでまとめて行う:
+
+```
+zig-out\bin\shrike.exe build <input.sk> [-o out.exe] [--cache dir]
+  [--clang <zig-or-clang>] [--cc <driver>]
+  [-I dir]... [-L dir]... [-l lib]...
+```
+
+- `--clang` は `import` 文のヘッダー解析に使い、`--cc` を省略すると
+  リンクドライバにも同じ実行ファイルを使う（`zig` 系は自動で `cc` サブコマンドを付与）。
+- `-L <dir>` / `--lib-dir <dir>` と `-l <lib>` / `--lib <lib>` はリンクドライバへ
+  そのまま渡す。`-L` は追加先、`-l` は `lib<name>.a` / `<name>.lib` を探索する。
+
+### vcpkg で導入した C/C++ ライブラリの扱い
+
+vcpkg のインストールツリー（`installed/x64-windows/include` と `lib`）を
+そのまま `-I` / `-L` で指定できる:
+
+```
+shrike build app.sk -o app.exe --clang zig.exe ^
+  -I <vcpkg>/installed/x64-windows/include ^
+  -L <vcpkg>/installed/x64-windows/lib ^
+  -l zlib
+```
+
+- **C ABI のみ公開しているライブラリ**（zlib, sqlite3, libpng, OpenSSL の C API など）は
+  この形で直接 `import` + リンクできる。
+- **C++ API のみのライブラリ**（Qt6, OpenCV, OpenUSD, oneTBB など）は
+  Shrike から C++ クラスを直接参照しない。C++ 側に薄い `extern "C"` ブリッジを置き、
+  Shrike はその C ヘッダーだけを `import` する:
+
+```
+// counter_bridge.cpp (C++ 側でビルドし静的ライブラリ化)
+extern "C" {
+  CounterHandle counter_create(int start);
+  int counter_add(CounterHandle h, int v);
+  ...
+}
+```
+
+  ブリッジは C++ ランタイム（operator new/delete・例外展開）を要求しないよう、
+  `malloc` + placement new / 明示デストラクタ + `-fno-exceptions -fno-rtti` で
+  ビルドすると、Shrike 側の C リンクだけで完結する。実際の手順とテストは
+  `tests/cpp_bridge/` と `tests/foreign_cpp_bridge.sk` を参照。
+  C++ の実体は静的ライブラリ内に隔離され、毎回のビルドで C++ ヘッダーが
+  再解析されることはない。
 
 ### 常駐コンパイラ (`shrike serve`)
 
@@ -138,10 +189,12 @@ zig-out\bin\shrike.exe tests\foreign_handle.sk -o build\fh.ll --clang W:\Compile
   `long` → `int`（Windows LLP64 前提）、`unsigned char`/`signed char` → `char`。
 - バインディングでは typedef 名は解決済みの型に展開される（Shrike に typedef は無い）。
   不透明ハンドルは `struct X_T {}` + `*X_T` として使う。
-- 解析結果は `shrike-clangimport-v2` + ヘッダー内容の SHA-256 で
+- 解析結果は `shrike-clangimport-v4` + ヘッダー内容 + `-I` ディレクトリ列の SHA-256 で
   `.shrike-cache/clang-<hash>.bind` にキャッシュする。キャッシュには対象ヘッダーと
   `#include` された全ファイルの SHA-256 を依存情報として記録し、読み込み時に
   再検証する。依存ヘッダーが変更されれば自動的に cache miss になる。
+- 型の出力は「対象ヘッダー由来の型 + そこから到達可能な型」に限定する
+  （`#include <stdint.h>` が引き込む CRT 内部構造体を出力しない）。
 - 注意: `zig cc` に `-Xclang -ast-dump=json` を渡すと JSON は正しく出力されるが
   オブジェクト未生成のため終了コードが非 0 になることがある。実装では stdout が
   JSON として解釈できれば成功として扱う。
@@ -174,8 +227,10 @@ zig-out\bin\shrike.exe tests\foreign_handle.sk -o build\fh.ll --clang W:\Compile
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1
 ```
 
-実行・リンク・出力比較（10プログラム）、診断（4件）、関数単位差分コンパイル（4ケース）、
-C ヘッダー import キャッシュ、常駐モードまでを自動で検証する（計 20 チェック）。
+実行・リンク・出力比較（20プログラム）、診断（6件）、関数単位差分コンパイル（4ケース）、
+C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依存無効化・stdint 到達性）、
+`shrike build` による vcpkg 風 C API ライブラリと C++ ブリッジのビルド/実行、
+常駐モードまでを自動で検証する（計 45 チェック）。
 
 個別テスト:
 
@@ -217,6 +272,11 @@ C ヘッダー import キャッシュ、常駐モードまでを自動で検証�
 - `tests/bad_struct.sk`: フィールド不足・未知フィールドを診断
 - `tests/bad_pointer.sk`: 非ポインタのデリファレンスを診断
 - `tests/bad_types.sk`: 型不一致・未定義変数を診断
+- `tests/vcpkg_c_app.sk` + `tests/vcpkg_sim/`: vcpkg 風レイアウト
+  (`installed/x64-windows/include`, `lib`) の C API ライブラリを `-I`/`-L`/`-l` で
+  `shrike build` して実行 → 実行結果 `4000000001,7.250000`
+- `tests/foreign_cpp_bridge.sk` + `tests/cpp_bridge/`: C++ クラスを `extern "C"` ブリッジで
+  包んだ静的ライブラリをリンクして実行 → 実行結果 `15,22,22`
 - `tests/cpp_dep/fastmath.h` + `tests/use_foreign_import.sk`: `import` 文経由の
   外部 C 関数呼び出し → 実行結果 `42,42`、キャッシュ hit も確認済み
 - `tests/incremental/*.sk`: 関数単位の差分コンパイル（ヒット/ミスと

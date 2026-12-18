@@ -1,0 +1,13 @@
+import "counter_c.h";
+
+fn main() -> int {
+  let h = counter_create(10);
+  if (h == null) {
+    return 1;
+  }
+  print(counter_add(h, 5));
+  print(counter_add(h, 7));
+  print(counter_value(h));
+  counter_destroy(h);
+  return 0;
+}

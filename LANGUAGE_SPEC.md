@@ -130,12 +130,18 @@ primary    := INT | FLOAT | DOUBLE | BOOL | CHAR | STRING | "null" | IDENT | IDE
 
 `import "header.h";` で C ヘッダーを取り込むと、コンパイラがヘッダーを
 隔離解析して `extern fn` バインディングを生成し、プログラムに自動で
-取り込む（`header.h` はソースファイルからの相対パス）。
+取り込む。`header.h` はソースファイルからの相対パスを優先し、
+見つからなければ `-I`/`--include` で指定したディレクトリを順に探索する。
 `--clang <zig-or-clang>` を指定すると、軽量スキャナの代わりに Clang の
 JSON AST を使って解析する（不透明ハンドル `typedef struct X_T* X;` 等に対応）。
 
 `extern fn` 宣言は外部 C ABI の関数を宣言する（本体なし）。
-`shrike import <header.h>` でバインディングファイルだけを生成することもできる。
+`shrike import <header.h> [-I dir]...` でバインディングファイルだけを生成することもできる。
+`shrike build <input.sk> [-I dir]... [-L dir]... [-l lib]...` は IR 生成から
+リンクまで行い、`-L`/`-l` をリンクドライバへ渡す（vcpkg の
+`installed/x64-windows/{include,lib}` をそのまま指定できる）。
+C++ API のみのライブラリは C++ 側の薄い `extern "C"` ブリッジ（C ヘッダー +
+静的ライブラリ）を介して利用し、Shrike はその C ヘッダーだけを `import` する。
 
 - C の `int` / `float` / `char` / `void` と、その単一レベルポインタ（`int*` → `*int`、
   `const` 修飾子は無視）に対応（プロトタイプ段階）。ポインタ戻り値も対応。
@@ -158,8 +164,8 @@ JSON AST を使って解析する（不透明ハンドル `typedef struct X_T* X
 - 参照 / 配列へのポインタ / `union` / 関数ポインタ / `short`・`unsigned short` /
   可変長引数などは未対応で、ミスコンパイルせず診断エラーで失敗する。
 - ポインタは複数段（`int**`、`VkHandle*` = `**VkHandle_T` 等）に対応する。
-- ヘッダー解析結果は「コンパイラバージョン + ヘッダー内容」の SHA-256 を
-  キーに `.shrike-cache/` へキャッシュされ、変更がなければ再解析を省略する。
+- ヘッダー解析結果は「コンパイラバージョン + ヘッダー内容 + `-I` ディレクトリ列」の
+  SHA-256 をキーに `.shrike-cache/` へキャッシュされ、変更がなければ再解析を省略する。
 - コンパイル結果（IR）も「コンパイラバージョン + ソース + 取り込んだ
   ヘッダーのハッシュ」をキーにキャッシュする（`.shrike-cache/cc-<hash>.ll`）。
   `--time` でフェーズ別の所要時間を stderr に出力する。
