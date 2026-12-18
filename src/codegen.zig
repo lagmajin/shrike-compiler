@@ -377,6 +377,32 @@ const Gen = struct {
     return t;
   }
 
+  fn emitShortCircuit(self: *Gen, e: *ast.Expr) anyerror!Val {
+    const is_and = e.op == .and_;
+    const l = try self.emitExpr(e.lhs.?);
+    const res = try self.newTmp();
+    const rhs_lbl = try self.newLabel();
+    const end_lbl = try self.newLabel();
+    try self.emit("  {s} = alloca i1\n", .{res});
+    if (is_and) {
+      // false を既定値にし、lhs が真のときだけ rhs ブロックへ分岐する。
+      try self.emit("  store i1 false, ptr {s}\n", .{res});
+      try self.emit("  br i1 {s}, label %{s}, label %{s}\n", .{ l.s, rhs_lbl, end_lbl });
+    } else {
+      // true を既定値にし、lhs が偽のときだけ rhs ブロックへ分岐する。
+      try self.emit("  store i1 true, ptr {s}\n", .{res});
+      try self.emit("  br i1 {s}, label %{s}, label %{s}\n", .{ l.s, end_lbl, rhs_lbl });
+    }
+    try self.emit("{s}:\n", .{rhs_lbl});
+    const r = try self.emitExpr(e.rhs.?);
+    try self.emit("  store i1 {s}, ptr {s}\n", .{ r.s, res });
+    try self.emit("  br label %{s}\n", .{end_lbl});
+    try self.emit("{s}:\n", .{end_lbl});
+    const v = try self.newTmp();
+    try self.emit("  {s} = load i1, ptr {s}\n", .{ v, res });
+    return .{ .s = v, .ty = ast.tyBool };
+  }
+
   fn emitExpr(self: *Gen, e: *ast.Expr) anyerror!Val {
     switch (e.kind) {
       .int_lit => {
@@ -495,6 +521,9 @@ const Gen = struct {
         return .{ .s = t, .ty = ast.tyBool };
       },
       .binary => {
+        if (e.op == .and_ or e.op == .or_) {
+          return try self.emitShortCircuit(e);
+        }
         const l = try self.emitExpr(e.lhs.?);
         const r = try self.emitExpr(e.rhs.?);
         const t = try self.newTmp();
@@ -579,11 +608,7 @@ const Gen = struct {
             }
             return .{ .s = t, .ty = ast.tyBool };
           },
-          .and_, .or_ => {
-            const ins: []const u8 = if (e.op == .and_) "and" else "or";
-            try self.emit("  {s} = {s} i1 {s}, {s}\n", .{ t, ins, l.s, r.s });
-            return .{ .s = t, .ty = ast.tyBool };
-          },
+          .and_, .or_ => unreachable,
           else => return .{ .s = "0", .ty = ast.tyInt },
         }
       },

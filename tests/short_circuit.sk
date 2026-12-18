@@ -1,0 +1,23 @@
+fn main() -> int {
+  let p: *int = null;
+  if (p != null && *p == 5) { print(100); } else { print(1); }
+
+  let q: *int = null;
+  if (q == null || *q == 5) { print(1); } else { print(100); }
+
+  let x: int = 7;
+  let r: *int = &x;
+  if (r != null && *r == 7) { print(1); } else { print(100); }
+
+  let y: int = 0;
+  if (y == 1 || y == 0) { print(1); } else { print(100); }
+  if (y == 0 && x == 7) { print(1); } else { print(100); }
+
+  print(false && true);
+  print(true || false);
+  print(true && false);
+  print(false || true);
+  print(false || false);
+  print(true && true);
+  return 0;
+}
