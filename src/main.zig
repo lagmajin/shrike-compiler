@@ -14,23 +14,25 @@ fn printUsage() void {
   std.debug.print("usage:\n", .{});
   std.debug.print("  shrike <input.sk> [-o output.ll] [--cache dir] [--time]\n", .{});
   std.debug.print("  shrike import <header.h> [-o bindings.sk] [--cache dir]\n", .{});
+  std.debug.print("  shrike serve   (persistent mode; reads 'compile <in> <out> [cache]' / 'quit')\n", .{});
 }
 
-fn writeOut(path: ?[]const u8, data: []const u8) void {
+fn writeOut(path: ?[]const u8, data: []const u8) bool {
   if (path) |p| {
     std.fs.cwd().writeFile(.{ .sub_path = p, .data = data }) catch |e| {
       std.debug.print("error: cannot write '{s}': {s}\n", .{ p, @errorName(e) });
-      std.process.exit(1);
+      return false;
     };
   } else {
     std.debug.print("{s}", .{data});
   }
+  return true;
 }
 
-fn readFileOrExit(alloc: std.mem.Allocator, path: []const u8) []const u8 {
+fn readFile(alloc: std.mem.Allocator, path: []const u8) ?[]const u8 {
   return std.fs.cwd().readFileAlloc(alloc, path, 64 * 1024 * 1024) catch |e| {
     std.debug.print("error: cannot read '{s}': {s}\n", .{ path, @errorName(e) });
-    std.process.exit(1);
+    return null;
   };
 }
 
@@ -63,66 +65,13 @@ fn cacheKey(alloc: std.mem.Allocator, parts: []const []const u8) ![]const u8 {
   return try alloc.dupe(u8, &hex);
 }
 
-pub fn main() !void {
-  var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-  defer arena.deinit();
-  const alloc = arena.allocator();
-
-  const args = try std.process.argsAlloc(alloc);
-  defer std.process.argsFree(alloc, args);
-
-  if (args.len < 2) {
-    printUsage();
-    return;
-  }
-
-  if (std.mem.eql(u8, args[1], "import")) {
-    if (args.len < 3) {
-      printUsage();
-      return;
-    }
-    const header_path = args[2];
-    var output_path: ?[]const u8 = null;
-    var cache_dir: []const u8 = DEFAULT_CACHE_DIR;
-    var i: usize = 3;
-    while (i < args.len) : (i += 1) {
-      if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
-        output_path = args[i + 1];
-        i += 1;
-      } else if (std.mem.eql(u8, args[i], "--cache") and i + 1 < args.len) {
-        cache_dir = args[i + 1];
-        i += 1;
-      }
-    }
-    const header = readFileOrExit(alloc, header_path);
-    const res = try cppimport.importHeader(alloc, header, cache_dir);
-    std.debug.print("cpp-import: {s} ({s})\n", .{ if (res.cache_hit) "cache hit" else "cache miss", res.hash });
-    for (res.errors.items) |er| {
-      std.debug.print("error: cpp-import: {s}\n", .{er});
-    }
-    if (res.errors.items.len > 0) std.process.exit(1);
-    writeOut(output_path, res.bindings);
-    return;
-  }
-
-  // compile mode
-  const input_path = args[1];
-  var output_path: ?[]const u8 = null;
-  var cache_dir: []const u8 = DEFAULT_CACHE_DIR;
-  var show_time = false;
-  var i: usize = 2;
-  while (i < args.len) : (i += 1) {
-    if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
-      output_path = args[i + 1];
-      i += 1;
-    } else if (std.mem.eql(u8, args[i], "--cache") and i + 1 < args.len) {
-      cache_dir = args[i + 1];
-      i += 1;
-    } else if (std.mem.eql(u8, args[i], "--time")) {
-      show_time = true;
-    }
-  }
-
+fn compileOne(
+  alloc: std.mem.Allocator,
+  input_path: []const u8,
+  output_path: ?[]const u8,
+  cache_dir: []const u8,
+  show_time: bool,
+) !bool {
   var clock: ?std.time.Timer = if (show_time) (std.time.Timer.start() catch null) else null;
   var t_lex: u64 = 0;
   var t_parse: u64 = 0;
@@ -131,7 +80,7 @@ pub fn main() !void {
   var t_codegen: u64 = 0;
   var t_cache: u64 = 0;
 
-  const src = readFileOrExit(alloc, input_path);
+  const src = readFile(alloc, input_path) orelse return false;
 
   var ck = clockNow(&clock);
   const toks = try lexer.tokenize(src, alloc);
@@ -147,7 +96,7 @@ pub fn main() !void {
     std.debug.print("error: parse: {s}\n", .{er});
     had_error = true;
   }
-  if (had_error) std.process.exit(1);
+  if (had_error) return false;
 
   // Resolve "import \"path\";" declarations as isolated C headers.
   ck = clockNow(&clock);
@@ -155,14 +104,14 @@ pub fn main() !void {
   const src_dir = std.fs.path.dirname(input_path) orelse ".";
   for (p.imports.items) |imp| {
     const full = try std.fs.path.join(alloc, &.{ src_dir, imp });
-    const header = readFileOrExit(alloc, full);
+    const header = readFile(alloc, full) orelse return false;
     const res = try cppimport.importHeader(alloc, header, cache_dir);
     std.debug.print("cpp-import: {s} -> {s} ({s})\n", .{ imp, if (res.cache_hit) "cache hit" else "cache miss", res.hash });
     for (res.errors.items) |er| {
       std.debug.print("error: cpp-import: {s}\n", .{er});
       had_error = true;
     }
-    if (had_error) std.process.exit(1);
+    if (had_error) return false;
     try import_hashes.append(res.hash);
 
     const btoks = try lexer.tokenize(res.bindings, alloc);
@@ -172,7 +121,7 @@ pub fn main() !void {
       std.debug.print("error: bindings for '{s}': {s}\n", .{ imp, er });
       had_error = true;
     }
-    if (had_error) std.process.exit(1);
+    if (had_error) return false;
     for (bfuncs.items) |bf| try funcs.append(bf);
     for (bp.structs.items) |sd| try p.structs.append(sd);
   }
@@ -199,8 +148,7 @@ pub fn main() !void {
         t_lex / 1000, t_parse / 1000, t_import / 1000, t_cache / 1000, clockNow(&clock) / 1000,
       });
     }
-    writeOut(output_path, cached_ir);
-    return;
+    return writeOut(output_path, cached_ir);
   } else |_| {}
   t_cache = clockNow(&clock) - ck;
 
@@ -210,10 +158,10 @@ pub fn main() !void {
     std.debug.print("error: {s}\n", .{er});
     had_error = true;
   }
-  if (had_error) std.process.exit(1);
+  if (had_error) return false;
   if (!checked.sigs.contains("main")) {
     std.debug.print("error: no 'main' function found\n", .{});
-    std.process.exit(1);
+    return false;
   }
   t_sema = clockNow(&clock) - ck;
 
@@ -284,5 +232,110 @@ pub fn main() !void {
     });
   }
 
-  writeOut(output_path, ir);
+  return writeOut(output_path, ir);
+}
+
+fn runServe() !void {
+  const stdin = std.io.getStdIn().reader();
+  const stdout = std.io.getStdOut().writer();
+  try stdout.writeAll("ready\n");
+  var line_buf: [8192]u8 = undefined;
+  while (true) {
+    const maybe_line = stdin.readUntilDelimiterOrEof(&line_buf, '\n') catch break;
+    const raw_line = maybe_line orelse break;
+    const line = std.mem.trim(u8, raw_line, " \t\r\n");
+    if (line.len == 0) continue;
+    if (std.mem.eql(u8, line, "quit") or std.mem.eql(u8, line, "exit")) {
+      try stdout.writeAll("bye\n");
+      break;
+    }
+    if (!std.mem.startsWith(u8, line, "compile ")) {
+      try stdout.writeAll("err unknown-command\n");
+      continue;
+    }
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    var it = std.mem.tokenizeAny(u8, line["compile ".len..], " \t");
+    const in_path = it.next() orelse {
+      try stdout.writeAll("err usage\n");
+      continue;
+    };
+    const out_path = it.next();
+    const cache_dir = it.next() orelse DEFAULT_CACHE_DIR;
+    const ok = compileOne(alloc, in_path, out_path, cache_dir, false) catch false;
+    if (ok) {
+      try stdout.writeAll("ok\n");
+    } else {
+      try stdout.writeAll("err compile-failed\n");
+    }
+  }
+}
+
+pub fn main() !void {
+  var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+  defer arena.deinit();
+  const alloc = arena.allocator();
+
+  const args = try std.process.argsAlloc(alloc);
+  defer std.process.argsFree(alloc, args);
+
+  if (args.len < 2) {
+    printUsage();
+    return;
+  }
+
+  if (std.mem.eql(u8, args[1], "serve")) {
+    try runServe();
+    return;
+  }
+
+  if (std.mem.eql(u8, args[1], "import")) {
+    if (args.len < 3) {
+      printUsage();
+      return;
+    }
+    const header_path = args[2];
+    var output_path: ?[]const u8 = null;
+    var cache_dir: []const u8 = DEFAULT_CACHE_DIR;
+    var i: usize = 3;
+    while (i < args.len) : (i += 1) {
+      if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
+        output_path = args[i + 1];
+        i += 1;
+      } else if (std.mem.eql(u8, args[i], "--cache") and i + 1 < args.len) {
+        cache_dir = args[i + 1];
+        i += 1;
+      }
+    }
+    const header = readFile(alloc, header_path) orelse std.process.exit(1);
+    const res = try cppimport.importHeader(alloc, header, cache_dir);
+    std.debug.print("cpp-import: {s} ({s})\n", .{ if (res.cache_hit) "cache hit" else "cache miss", res.hash });
+    for (res.errors.items) |er| {
+      std.debug.print("error: cpp-import: {s}\n", .{er});
+    }
+    if (res.errors.items.len > 0) std.process.exit(1);
+    if (!writeOut(output_path, res.bindings)) std.process.exit(1);
+    return;
+  }
+
+  const input_path = args[1];
+  var output_path: ?[]const u8 = null;
+  var cache_dir: []const u8 = DEFAULT_CACHE_DIR;
+  var show_time = false;
+  var i: usize = 2;
+  while (i < args.len) : (i += 1) {
+    if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
+      output_path = args[i + 1];
+      i += 1;
+    } else if (std.mem.eql(u8, args[i], "--cache") and i + 1 < args.len) {
+      cache_dir = args[i + 1];
+      i += 1;
+    } else if (std.mem.eql(u8, args[i], "--time")) {
+      show_time = true;
+    }
+  }
+
+  const ok = try compileOne(alloc, input_path, output_path, cache_dir, show_time);
+  if (!ok) std.process.exit(1);
 }

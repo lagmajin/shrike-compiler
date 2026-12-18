@@ -62,6 +62,31 @@ build\sample.exe
 - `--cache <dir>`: キャッシュディレクトリ（既定 `.shrike-cache`）
 - `--time`: フェーズ別の所要時間を stderr に出力
 
+### 常駐コンパイラ (`shrike serve`)
+
+標準入出力でリクエストを処理し続ける常駐モード。プロセス起動を繰り返さずに
+複数のコンパイル要求を処理する。
+
+```
+shrike serve
+# 起動時に "ready" を stdout へ出力。以降 1 行 1 リクエスト:
+compile <input.sk> <output.ll> [cache_dir]   -> "ok" または "err compile-failed"
+quit / exit                                  -> "bye" で終了
+```
+
+PowerShell 例:
+
+```
+@(
+  'compile tests\sample.sk build\daemon1.ll build\dcache',
+  'compile tests\float.sk build\daemon2.ll build\dcache',
+  'quit'
+) | .\zig-out\bin\shrike.exe serve
+```
+
+ウォームキャッシュでの 15 回コンパイル比較（詳細は BENCHMARKS.md）:
+別プロセス 100ms / 常駐 60ms。
+
 ## 外部 C/C++ 依存の隔離
 
 ソースに `import "cpp_dep/fastmath.h";` と書くと、コンパイラがヘッダーを

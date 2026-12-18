@@ -96,6 +96,10 @@ header.h
   古い IR が再利用されないようにする。
 - `--time` で lex / parse / imports / sema / codegen / cache / total の
   マイクロ秒 breakdown を出力する。
+- 常駐モード `shrike serve`: stdin から `compile <in> <out> [cache]` 行を読み、
+  stdout に `ok` / `err compile-failed` を返すループ。リクエストごとに
+  アリーナアロケータを生成・破棄してメモリを一定に保つ。コンパイル本体は
+  `compileOne()` として CLI と共有する。診断メッセージは stderr に出す。
 
 ## 設計上のトレードオフ
 
