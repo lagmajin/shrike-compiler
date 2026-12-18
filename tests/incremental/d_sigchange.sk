@@ -1,0 +1,8 @@
+fn helper(x: int) -> float {
+  return 1.5;
+}
+
+fn main() -> int {
+  print(helper(5));
+  return 0;
+}

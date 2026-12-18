@@ -4,8 +4,9 @@ const parser = @import("parser.zig");
 const sema = @import("sema.zig");
 const codegen = @import("codegen.zig");
 const cppimport = @import("cppimport.zig");
+const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.1.1";
+const COMPILER_VERSION = "shrike-0.2.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {
@@ -30,6 +31,18 @@ fn readFileOrExit(alloc: std.mem.Allocator, path: []const u8) []const u8 {
     std.debug.print("error: cannot read '{s}': {s}\n", .{ path, @errorName(e) });
     std.process.exit(1);
   };
+}
+
+fn sigString(alloc: std.mem.Allocator, name: []const u8, sig: sema.FuncSig) ![]const u8 {
+  var out = std.ArrayList(u8).init(alloc);
+  const w = out.writer();
+  try w.print("sig:{s}(", .{name});
+  for (sig.params, 0..) |p, i| {
+    if (i > 0) try out.append(',');
+    try w.writeAll(@tagName(p));
+  }
+  try w.print(")->{s}", .{@tagName(sig.retTy)});
+  return out.toOwnedSlice();
 }
 
 fn clockNow(c: *?std.time.Timer) u64 {
@@ -201,8 +214,56 @@ pub fn main() !void {
   t_sema = clockNow(&clock) - ck;
 
   ck = clockNow(&clock);
-  const ir = try codegen.generate(alloc, funcs.items, &checked);
+  var chunks = std.ArrayList([]const u8).init(alloc);
+  var fn_hits: usize = 0;
+  var fn_misses: usize = 0;
+  for (funcs.items, 0..) |*f, idx| {
+    const ser = try fnkey.serializeFunction(alloc, f);
+    var callees = std.StringHashMap(void).init(alloc);
+    try fnkey.collectCallees(alloc, f, &callees);
+    var callee_names = std.ArrayList([]const u8).init(alloc);
+    var kit = callees.keyIterator();
+    while (kit.next()) |k| try callee_names.append(k.*);
+    std.mem.sort([]const u8, callee_names.items, {}, fnkey.strLess);
+
+    var fk_parts = std.ArrayList([]const u8).init(alloc);
+    try fk_parts.append(COMPILER_VERSION);
+    try fk_parts.append("fnhash");
+    try fk_parts.append(ser);
+    for (callee_names.items) |cn| {
+      if (checked.sigs.get(cn)) |sig| {
+        try fk_parts.append(try sigString(alloc, cn, sig));
+      } else {
+        try fk_parts.append(cn);
+      }
+    }
+    for (import_hashes.items) |h| try fk_parts.append(h);
+    const fkey = try cacheKey(alloc, fk_parts.items);
+    const fn_path = try std.fmt.allocPrint(alloc, "{s}/fn-{s}.ir", .{ cache_dir, fkey });
+
+    if (std.fs.cwd().readFileAlloc(alloc, fn_path, 16 * 1024 * 1024)) |cached_fn| {
+      try chunks.append(cached_fn);
+      fn_hits += 1;
+    } else |_| {
+      const pfx = fkey[0..12];
+      const text = try codegen.compileFunction(alloc, f, &checked, idx, pfx);
+      if (std.fs.cwd().createFile(fn_path, .{})) |cf| {
+        cf.writeAll(text) catch {};
+        cf.close();
+      } else |_| {}
+      try chunks.append(text);
+      fn_misses += 1;
+    }
+  }
+  var ir_buf = std.ArrayList(u8).init(alloc);
+  try ir_buf.appendSlice(codegen.moduleHeader());
+  for (chunks.items) |ch| {
+    try ir_buf.appendSlice(ch);
+    try ir_buf.append('\n');
+  }
+  const ir = try ir_buf.toOwnedSlice();
   t_codegen = clockNow(&clock) - ck;
+  std.debug.print("fn-cache: {d} hit, {d} miss\n", .{ fn_hits, fn_misses });
 
   ck = clockNow(&clock);
   if (std.fs.cwd().createFile(cc_path, .{})) |f| {
@@ -213,8 +274,8 @@ pub fn main() !void {
   std.debug.print("compile-cache: miss ({s})\n", .{key});
 
   if (show_time) {
-    std.debug.print("timing: lex={d}us parse={d}us imports={d}us sema={d}us codegen={d}us cache={d}us total={d}us\n", .{
-      t_lex / 1000, t_parse / 1000, t_import / 1000, t_sema / 1000, t_codegen / 1000, t_cache / 1000, clockNow(&clock) / 1000,
+    std.debug.print("timing: lex={d}us parse={d}us imports={d}us sema={d}us codegen={d}us cache={d}us fn={d}h/{d}m total={d}us\n", .{
+      t_lex / 1000, t_parse / 1000, t_import / 1000, t_sema / 1000, t_codegen / 1000, t_cache / 1000, fn_hits, fn_misses, clockNow(&clock) / 1000,
     });
   }
 

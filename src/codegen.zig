@@ -25,6 +25,7 @@ const Gen = struct {
   vars: std.StringHashMap(VarInfo),
   sigs: *const std.StringHashMap(sema.FuncSig),
   terminated: bool = false,
+  prefix: []const u8 = "",
 
   fn init(alloc: std.mem.Allocator, sigs: *const std.StringHashMap(sema.FuncSig)) Gen {
     return .{
@@ -54,6 +55,10 @@ const Gen = struct {
 
   fn emitGlobal(self: *Gen, comptime fmt: []const u8, args: anytype) !void {
     try self.globals.writer().print(fmt, args);
+  }
+
+  fn fmtName(self: *Gen, id: usize) ![]const u8 {
+    return try std.fmt.allocPrint(self.alloc, "@.fmt_{s}_{d}", .{ self.prefix, id });
   }
 
   fn emitStmtList(self: *Gen, stmts: []*ast.Stmt) anyerror!void {
@@ -227,24 +232,25 @@ const Gen = struct {
           const v = try self.emitExpr(e.args.items[0]);
           const id = self.fmt;
           self.fmt += 1;
+          const gname = try self.fmtName(id);
           if (v.ty == .Float) {
             const dbl = try self.newTmp();
             try self.emit("  {s} = fpext float {s} to double\n", .{ dbl, v.s });
-            try self.emitGlobal("  @.fmt{d} = private unnamed_addr constant [6 x i8] c\"%.6f\\0A\\00\"\n", .{id});
-            try self.emit("  %tp{d} = call i32 (ptr, ...) @printf(ptr @.fmt{d}, double {s})\n", .{ id, id, dbl });
+            try self.emitGlobal("  {s} = private unnamed_addr constant [6 x i8] c\"%.6f\\0A\\00\"\n", .{gname});
+            try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, double {s})\n", .{ self.prefix, id, gname, dbl });
           } else if (v.ty == .Bool) {
             const z = try self.newTmp();
             try self.emit("  {s} = zext i1 {s} to i32\n", .{ z, v.s });
-            try self.emitGlobal("  @.fmt{d} = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n", .{id});
-            try self.emit("  %tp{d} = call i32 (ptr, ...) @printf(ptr @.fmt{d}, i32 {s})\n", .{ id, id, z });
+            try self.emitGlobal("  {s} = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n", .{gname});
+            try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, i32 {s})\n", .{ self.prefix, id, gname, z });
           } else if (v.ty == .Char) {
             const z = try self.newTmp();
             try self.emit("  {s} = zext i8 {s} to i32\n", .{ z, v.s });
-            try self.emitGlobal("  @.fmt{d} = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n", .{id});
-            try self.emit("  %tp{d} = call i32 (ptr, ...) @printf(ptr @.fmt{d}, i32 {s})\n", .{ id, id, z });
+            try self.emitGlobal("  {s} = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n", .{gname});
+            try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, i32 {s})\n", .{ self.prefix, id, gname, z });
           } else {
-            try self.emitGlobal("  @.fmt{d} = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n", .{id});
-            try self.emit("  %tp{d} = call i32 (ptr, ...) @printf(ptr @.fmt{d}, i32 {s})\n", .{ id, id, v.s });
+            try self.emitGlobal("  {s} = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n", .{gname});
+            try self.emit("  %tp_{s}_{d} = call i32 (ptr, ...) @printf(ptr {s}, i32 {s})\n", .{ self.prefix, id, gname, v.s });
           }
           return .{ .s = "0", .ty = .Void };
         }
@@ -335,25 +341,38 @@ const Gen = struct {
   }
 };
 
-pub fn generate(alloc: std.mem.Allocator, funcs: []ast.Function, checked: *const sema.Checked) anyerror![]u8 {
-  var g = Gen.init(alloc, &checked.sigs);
-  var fn_texts = std.ArrayList([]const u8).init(alloc);
-  for (funcs, 0..) |*f, idx| {
-    const text = try g.emitFunction(f, &checked.fnVars.items[idx]);
-    try fn_texts.append(text);
-  }
+pub fn moduleHeader() []const u8 {
+  return "; Shrike compiler: LLVM IR output\n" ++
+    "target datalayout = \"e-m:w-p270:32:32-p271:32:64-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n" ++
+    "target triple = \"x86_64-unknown-windows-gnu\"\n\n" ++
+    "declare i32 @printf(ptr, ...)\n\n";
+}
 
+pub fn compileFunction(
+  alloc: std.mem.Allocator,
+  f: *ast.Function,
+  checked: *const sema.Checked,
+  idx: usize,
+  prefix: []const u8,
+) anyerror![]const u8 {
+  var g = Gen.init(alloc, &checked.sigs);
+  g.prefix = prefix;
+  const body = try g.emitFunction(f, &checked.fnVars.items[idx]);
   var out = std.ArrayList(u8).init(alloc);
-  const w = out.writer();
-  try w.writeAll("; Shrike compiler: LLVM IR output\n");
-  try w.writeAll("target datalayout = \"e-m:w-p270:32:32-p271:32:64-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n");
-  try w.writeAll("target triple = \"x86_64-unknown-windows-gnu\"\n\n");
-  try w.writeAll("declare i32 @printf(ptr, ...)\n\n");
-  for (fn_texts.items) |text| {
-    try w.writeAll(text);
-    try w.writeAll("\n");
+  try out.appendSlice(body);
+  try out.appendSlice(g.globals.items);
+  return out.toOwnedSlice();
+}
+
+pub fn generate(alloc: std.mem.Allocator, funcs: []ast.Function, checked: *const sema.Checked) anyerror![]u8 {
+  var out = std.ArrayList(u8).init(alloc);
+  try out.appendSlice(moduleHeader());
+  for (funcs, 0..) |*f, idx| {
+    const pfx = try std.fmt.allocPrint(alloc, "f{d}", .{idx});
+    const text = try compileFunction(alloc, f, checked, idx, pfx);
+    try out.appendSlice(text);
+    try out.append('\n');
   }
-  try w.writeAll(g.globals.items);
   return out.toOwnedSlice();
 }
 

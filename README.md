@@ -81,6 +81,19 @@ zig-out\bin\shrike.exe import tests\cpp_dep\fastmath.h -o build\fastmath_binding
   1回目 `cache miss`、2回目 `cache hit`、ヘッダー変更で自動的に `miss`
 - コンパイル結果 (IR): `sha256(コンパイラバージョン + ソース + 取り込みヘッダーのハッシュ)`
   → `.shrike-cache/cc-<hash>.ll`
+- 関数単位の IR キャッシュ: `sha256(コンパイラバージョン + 関数の正規化シリアライズ
+  + 呼び出し先関数のシグネチャ + 取り込みヘッダーのハッシュ)` → `.shrike-cache/fn-<hash>.ir`
+  変更のない関数は IR 生成を省略し、呼び出し先のシグネチャが変わった場合は
+  依存する呼び出し側のキーが変わるため安全に無効化される。
+
+差分コンパイルの確認例（`tests/incremental/`）:
+
+```
+# a.sk: 初回 → fn-cache: 0 hit, 2 miss（helper と main）
+# b.sk: main だけ変更 → fn-cache: 1 hit, 1 miss（helper の IR を再利用）
+# c.sk: helper の本体だけ変更 → fn-cache: 1 hit, 1 miss（main の IR を再利用）
+# d_sigchange.sk: helper の戻り値型を変更 → fn-cache: 0 hit, 2 miss（依存側も無効化）
+```
 
 ## テスト
 
@@ -90,6 +103,8 @@ zig-out\bin\shrike.exe import tests\cpp_dep\fastmath.h -o build\fastmath_binding
 - `tests/bad_types.sk`: 型不一致・未定義変数を診断
 - `tests/cpp_dep/fastmath.h` + `tests/use_foreign_import.sk`: `import` 文経由の
   外部 C 関数呼び出し → 実行結果 `42,42`、キャッシュ hit も確認済み
+- `tests/incremental/*.sk`: 関数単位の差分コンパイル（ヒット/ミスと
+  シグネチャ変更時の依存無効化）を確認済み
 
 ## ツールチェーンについて
 

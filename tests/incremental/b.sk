@@ -1,0 +1,8 @@
+fn helper(x: int) -> int {
+  return x + 1;
+}
+
+fn main() -> int {
+  print(helper(5));
+  return 0;
+}

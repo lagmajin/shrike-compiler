@@ -9,9 +9,10 @@ src/
   lexer.zig        -- 字句解析 (TokKind, Token, tokenize)
   parser.zig       -- 構文解析 (Parser, 再帰下降。import 文を収集)
   sema.zig         -- 型検査 / シンボル解決 (Analyzer, Checked)
-  codegen.zig      -- AST -> LLVM IR テキスト (Gen, generate)
+  codegen.zig      -- AST -> LLVM IR テキスト (Gen, compileFunction)
   cppimport.zig    -- C ヘッダー隔離解析 + バインディング生成 + キャッシュ
-  main.zig         -- CLI 入口 (import 解決、コンパイルキャッシュ、--time)
+  fnkey.zig        -- 関数 AST の正規化シリアライズ + 呼び出し先収集
+  main.zig         -- CLI 入口 (import 解決、関数/モジュールキャッシュ、--time)
 tests/
   sample.sk        -- 正常系サンプル
   float.sk         -- float 演算サンプル
@@ -19,6 +20,7 @@ tests/
   bad_types.sk     -- 診断系サンプル
   use_foreign.sk   -- 外部 C 関数呼び出し（手動バインディング）
   use_foreign_import.sk -- import 文による外部 C 関数呼び出し
+  incremental/     -- 関数単位差分コンパイル確認用サンプル (a/b/c/d_sigchange)
   cpp_dep/
     fastmath.h     -- 隔離対象の C ヘッダー
     fastmath.c     -- 隔離対象の C 実装
@@ -36,8 +38,11 @@ source.sk
        hit : キャッシュ済み IR を出力して終了
        miss: 次のフェーズへ
   -> sema.analyze()        : Checked { sigs, fnVars, errors }
-  -> codegen.generate()    : []u8 (LLVM IR テキスト)
-  -> .ll ファイル出力 + キャッシュ保存
+  -> 関数単位キャッシュ (main)
+       各関数を正規化シリアライズし、呼び出し先シグネチャ + import ハッシュ +
+       コンパイラバージョンを含むキーで .shrike-cache/fn-<hash>.ir を確認
+       hit : 関数 IR を再利用 / miss: codegen.compileFunction で生成し保存
+  -> モジュールヘッダ + 関数 IR を連結して .ll 出力、cc キャッシュへ保存
 ```
 
 C/C++ 依存の隔離:
@@ -85,8 +90,9 @@ header.h
 - C ヘッダー解析は Phase 1 プロトタイプとして独自の軽量スキャナで行う
   （`extern "C"`, コメント, `#` ディレクティブ, 基本型 C ABI 宣言のみ対応）。
   Phase 4 で Clang AST ベースの本格 Importer に置き換える。
-- コンパイルキャッシュは現状ファイル単位・単一ソースのみ。Phase 3 で
-  モジュール単位・関数単位の差分コンパイルと依存グラフ管理へ拡張する。
+- コンパイルキャッシュは単一ソース前提のファイル単位キャッシュ + 関数単位 IR
+  キャッシュ。依存キーには呼び出し先シグネチャ・import ハッシュ・コンパイラ
+  バージョンを含める。Phase 3 で複数モジュール・依存グラフ管理・常駐化へ拡張する。
 - 論理 `&&` / `||` は短絡評価せず両辺を評価する（Phase 1 の簡易実装）。
 - 字句解析・構文解析はシングルスレッドのシンプルな実装。
 - メモリはアリーナアロケータで一括管理し、フェーズ1では解放を省略している。
