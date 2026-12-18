@@ -5,15 +5,16 @@ const parser = @import("parser.zig");
 const sema = @import("sema.zig");
 const codegen = @import("codegen.zig");
 const cppimport = @import("cppimport.zig");
+const clangimport = @import("clangimport.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.7.1";
+const COMPILER_VERSION = "shrike-0.8.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {
   std.debug.print("usage:\n", .{});
-  std.debug.print("  shrike <input.sk> [-o output.ll] [--cache dir] [--time]\n", .{});
-  std.debug.print("  shrike import <header.h> [-o bindings.sk] [--cache dir]\n", .{});
+  std.debug.print("  shrike <input.sk> [-o output.ll] [--cache dir] [--time] [--clang <clang-or-zig>]\n", .{});
+  std.debug.print("  shrike import <header.h> [-o bindings.sk] [--cache dir] [--clang <clang-or-zig>]\n", .{});
   std.debug.print("  shrike serve   (persistent mode; reads 'compile <in> <out> [cache]' / 'quit')\n", .{});
 }
 
@@ -71,6 +72,7 @@ fn compileOne(
   output_path: ?[]const u8,
   cache_dir: []const u8,
   show_time: bool,
+  clang_path: ?[]const u8,
 ) !bool {
   var clock: ?std.time.Timer = if (show_time) (std.time.Timer.start() catch null) else null;
   var t_lex: u64 = 0;
@@ -105,7 +107,19 @@ fn compileOne(
   for (p.imports.items) |imp| {
     const full = try std.fs.path.join(alloc, &.{ src_dir, imp });
     const header = readFile(alloc, full) orelse return false;
-    const res = try cppimport.importHeader(alloc, header, cache_dir);
+    var res: cppimport.ImportResult = undefined;
+    if (clang_path) |cp| {
+      var cmd_buf: [2][]const u8 = undefined;
+      var cmd_len: usize = 1;
+      cmd_buf[0] = cp;
+      if (containsIgnoreCase(baseName(cp), "zig")) {
+        cmd_buf[1] = "cc";
+        cmd_len = 2;
+      }
+      res = try clangimport.importHeaderClang(alloc, full, header, cache_dir, cmd_buf[0..cmd_len]);
+    } else {
+      res = try cppimport.importHeader(alloc, header, cache_dir);
+    }
     std.debug.print("cpp-import: {s} -> {s} ({s})\n", .{ imp, if (res.cache_hit) "cache hit" else "cache miss", res.hash });
     for (res.errors.items) |er| {
       std.debug.print("error: cpp-import: {s}\n", .{er});
@@ -266,13 +280,40 @@ fn runServe() !void {
     };
     const out_path = it.next();
     const cache_dir = it.next() orelse DEFAULT_CACHE_DIR;
-    const ok = compileOne(alloc, in_path, out_path, cache_dir, false) catch false;
+    const ok = compileOne(alloc, in_path, out_path, cache_dir, false, null) catch false;
     if (ok) {
       try stdout.writeAll("ok\n");
     } else {
       try stdout.writeAll("err compile-failed\n");
     }
   }
+}
+
+fn baseName(path: []const u8) []const u8 {
+  var i = path.len;
+  while (i > 0) : (i -= 1) {
+    const c = path[i - 1];
+    if (c == '/' or c == '\\') return path[i..];
+  }
+  return path;
+}
+
+fn containsIgnoreCase(hay: []const u8, needle: []const u8) bool {
+  if (needle.len == 0) return true;
+  if (hay.len < needle.len) return false;
+  var i: usize = 0;
+  while (i + needle.len <= hay.len) : (i += 1) {
+    var ok = true;
+    var k: usize = 0;
+    while (k < needle.len) : (k += 1) {
+      if (std.ascii.toLower(hay[i + k]) != std.ascii.toLower(needle[k])) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return true;
+  }
+  return false;
 }
 
 pub fn main() !void {
@@ -301,6 +342,7 @@ pub fn main() !void {
     const header_path = args[2];
     var output_path: ?[]const u8 = null;
     var cache_dir: []const u8 = DEFAULT_CACHE_DIR;
+    var clang_path: ?[]const u8 = null;
     var i: usize = 3;
     while (i < args.len) : (i += 1) {
       if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
@@ -309,9 +351,29 @@ pub fn main() !void {
       } else if (std.mem.eql(u8, args[i], "--cache") and i + 1 < args.len) {
         cache_dir = args[i + 1];
         i += 1;
+      } else if (std.mem.eql(u8, args[i], "--clang") and i + 1 < args.len) {
+        clang_path = args[i + 1];
+        i += 1;
       }
     }
     const header = readFile(alloc, header_path) orelse std.process.exit(1);
+    if (clang_path) |cp| {
+      var cmd_buf: [2][]const u8 = undefined;
+      var cmd_len: usize = 1;
+      cmd_buf[0] = cp;
+      if (containsIgnoreCase(baseName(cp), "zig")) {
+        cmd_buf[1] = "cc";
+        cmd_len = 2;
+      }
+      const res = try clangimport.importHeaderClang(alloc, header_path, header, cache_dir, cmd_buf[0..cmd_len]);
+      std.debug.print("clang-import: {s} ({s})\n", .{ if (res.cache_hit) "cache hit" else "cache miss", res.hash });
+      for (res.errors.items) |er| {
+        std.debug.print("error: clang-import: {s}\n", .{er});
+      }
+      if (res.errors.items.len > 0) std.process.exit(1);
+      if (!writeOut(output_path, res.bindings)) std.process.exit(1);
+      return;
+    }
     const res = try cppimport.importHeader(alloc, header, cache_dir);
     std.debug.print("cpp-import: {s} ({s})\n", .{ if (res.cache_hit) "cache hit" else "cache miss", res.hash });
     for (res.errors.items) |er| {
@@ -326,6 +388,7 @@ pub fn main() !void {
   var output_path: ?[]const u8 = null;
   var cache_dir: []const u8 = DEFAULT_CACHE_DIR;
   var show_time = false;
+  var clang_path: ?[]const u8 = null;
   var i: usize = 2;
   while (i < args.len) : (i += 1) {
     if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
@@ -334,11 +397,14 @@ pub fn main() !void {
     } else if (std.mem.eql(u8, args[i], "--cache") and i + 1 < args.len) {
       cache_dir = args[i + 1];
       i += 1;
+    } else if (std.mem.eql(u8, args[i], "--clang") and i + 1 < args.len) {
+      clang_path = args[i + 1];
+      i += 1;
     } else if (std.mem.eql(u8, args[i], "--time")) {
       show_time = true;
     }
   }
 
-  const ok = try compileOne(alloc, input_path, output_path, cache_dir, show_time);
+  const ok = try compileOne(alloc, input_path, output_path, cache_dir, show_time, clang_path);
   if (!ok) std.process.exit(1);
 }

@@ -42,8 +42,8 @@ int fm_vec_sum(const struct FmVec *v);
 int fm_point_sum(const FmPoint *p);
 int fm_vec_x(FmVecPtr v);
 FmInt fm_add2(FmInt a, FmInt b);
-FmMode fm_mode_get(void);
-FmStatus fm_status(FmMode m);
+enum FmMode fm_mode_get(void);
+FmStatus fm_status(enum FmMode m);
 
 #ifdef __cplusplus
 }

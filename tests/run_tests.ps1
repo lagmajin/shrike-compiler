@@ -106,6 +106,72 @@ if ($first -match "cache miss" -and $second -match "cache hit") {
   Fail "cpp-import cache miss/hit" "first=$first second=$second"
 }
 
+# Clang-based C header import (AST JSON)
+$clangCache = Join-Path $build "clangcache"
+if (Test-Path $clangCache) { Remove-Item -Recurse -Force $clangCache }
+$clangBind = Join-Path $build "clang_bind.sk"
+$ci1 = (& $shrike import "tests\cpp_dep\fastmath.h" --clang $zig --cache $clangCache -o $clangBind 2>&1 | Out-String)
+$ci2 = (& $shrike import "tests\cpp_dep\fastmath.h" --clang $zig --cache $clangCache -o $clangBind 2>&1 | Out-String)
+$bindText = (Get-Content -Raw $clangBind)
+if ($ci1 -match "cache miss" -and $ci2 -match "cache hit" -and
+    $bindText -match [regex]::Escape("struct FmArr {") -and
+    $bindText -match [regex]::Escape("v: [4]int;") -and
+    $bindText -match [regex]::Escape("extern fn fm_vec_sum(v: *FmVec) -> int;") -and
+    $bindText -match [regex]::Escape("extern fn fm_status(m: int) -> int;")) {
+  Pass "clang-import fastmath bindings + cache"
+} else {
+  Fail "clang-import fastmath bindings + cache" "first=$ci1 second=$ci2 bind=$bindText"
+}
+
+# Clang-generated bindings + Shrike body -> link -> run
+$combined = Join-Path $build "clang_combined.sk"
+(Get-Content $clangBind) + (Get-Content "tests\use_foreign.sk") | Set-Content -Path $combined -Encoding ASCII
+$ll = Join-Path $build "clang_combined.ll"
+$exe = Join-Path $build "clang_combined.exe"
+& $shrike $combined -o $ll --cache $clangCache 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  & $zig cc $ll $fastmathC -o $exe 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $actual = (@(& $exe) -join "`n").Trim()
+    if ($actual -eq "42`n42") { Pass "clang bindings link/run" } else { Fail "clang bindings link/run" "actual=[$actual]" }
+  } else {
+    Fail "clang bindings link/run" "link failed"
+  }
+} else {
+  Fail "clang bindings link/run" "compile failed"
+}
+
+# Opaque handle (Vulkan-style typedef struct X* H) via clang import
+$hbind = (& $shrike import "tests\cpp_dep\handles.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
+if ($hbind -match [regex]::Escape("extern fn vk_make_handle(id: int) -> *VkHandle_T;")) {
+  Pass "clang-import opaque handle binding"
+} else {
+  Fail "clang-import opaque handle binding" "out=$hbind"
+}
+$hll = Join-Path $build "foreign_handle.ll"
+$hexe = Join-Path $build "foreign_handle.exe"
+$handlesC = Join-Path $root "tests\cpp_dep\handles.c"
+& $shrike "tests\foreign_handle.sk" -o $hll --cache $clangCache --clang $zig 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  & $zig cc $hll $handlesC -o $hexe 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $actual = (@(& $hexe) -join "`n").Trim()
+    if ($actual -eq "7`n1") { Pass "opaque handle link/run" } else { Fail "opaque handle link/run" "actual=[$actual]" }
+  } else {
+    Fail "opaque handle link/run" "link failed"
+  }
+} else {
+  Fail "opaque handle link/run" "compile failed"
+}
+
+# Unsupported C type must be diagnosed, not miscompiled
+$badErr = (& $shrike import "tests\cpp_dep\bad_double.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0 -and $badErr -match "double") {
+  Pass "clang-import unsupported type diagnostic"
+} else {
+  Fail "clang-import unsupported type diagnostic" "exit=$LASTEXITCODE out=$badErr"
+}
+
 # Persistent serve mode
 $serveCache = Join-Path $build "servecache"
 $serveOut = Join-Path $build "serve_out.ll"

@@ -25,6 +25,8 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
   構造体の配列フィールド（`s.v[i]`）
 - `import "header.h";` による C ヘッダーの自動取り込み（バインディング生成、ポインタ引数/戻り値、
   `struct` 定義、`enum` 定義、`typedef`（基本型・ポインタ・構造体別名）、配列フィールド/配列引数対応）
+- Clang 連携 Importer（`--clang <zig-or-clang>`）: Clang の JSON AST から
+  `struct` / `enum` / `typedef` / 関数宣言を抽出（不透明ハンドル `typedef struct X* H;` 対応）
 - 制御構文（`if` / `else` / `while` / `return` / `break` / `continue`）
 - 式（算術演算子、比較演算子、論理 `&&` / `||`、単項 `-` / `!`、関数呼び出し、`print`）
 - セマンティック解析（未定義変数、再定義、型不一致、引数不一致、return 型不一致）
@@ -66,6 +68,8 @@ build\sample.exe
 - `-o <file>`: 出力先（省略時は IR を標準出力）
 - `--cache <dir>`: キャッシュディレクトリ（既定 `.shrike-cache`）
 - `--time`: フェーズ別の所要時間を stderr に出力
+- `--clang <zig-or-clang>`: `import` 文の C ヘッダー解決に Clang Importer を使う
+  （Zig の実行ファイルを渡すと自動で `zig cc` として呼び出す）
 
 ### 常駐コンパイラ (`shrike serve`)
 
@@ -111,6 +115,30 @@ build\fi.exe
 zig-out\bin\shrike.exe import tests\cpp_dep\fastmath.h -o build\fastmath_bindings.sk
 ```
 
+### Clang Importer（プロトタイプ）
+
+`--clang` を付けると、同梱の Clang（Zig の `zig cc` など）に
+`-Xclang -ast-dump=json` を実行させ、その JSON AST からバインディングを生成する。
+
+```
+zig-out\bin\shrike.exe import tests\cpp_dep\fastmath.h --clang W:\Compiler\zig\zig-x86_64-windows-0.14.1\zig.exe -o build\clang_bind.sk
+zig-out\bin\shrike.exe tests\foreign_handle.sk -o build\fh.ll --clang W:\Compiler\zig\zig-x86_64-windows-0.14.1\zig.exe
+```
+
+- 対応: 基本型（int/float/char/void）、単一レベルポインタ、`struct`、`enum`（明示値含む）、
+  `typedef`（基本型・ポインタ・構造体・enum）、配列フィールド、不透明ハンドル
+  （`typedef struct X_T *X;` → `struct X_T {}` と `*X_T`）、関数宣言。
+- 未対応（診断エラー）: `double`、`unsigned`/`short`/`long`、`union`、関数ポインタ、
+  可変長引数（`...`）、複数レベルポインタ、ヘッダーが `#include` する先の struct/enum 定義
+  （typedef は解決する）。
+- バインディングでは typedef 名は解決済みの型に展開される（Shrike に typedef は無い）。
+  不透明ハンドルは `struct X_T {}` + `*X_T` として使う。
+- 解析結果は `shrike-clangimport-v1` + ヘッダー内容の SHA-256 で
+  `.shrike-cache/clang-<hash>.bind` にキャッシュする。
+- 注意: `zig cc` に `-Xclang -ast-dump=json` を渡すと JSON は正しく出力されるが
+  オブジェクト未生成のため終了コードが非 0 になることがある。実装では stdout が
+  JSON として解釈できれば成功として扱う。
+
 キャッシュ:
 
 - ヘッダー解析結果: `sha256("shrike-cppimport-v1" + ヘッダー内容)` → `.shrike-cache/<hash>.bind`
@@ -154,7 +182,8 @@ C ヘッダー import キャッシュ、常駐モードまでを自動で検証�
   → 実行結果 `0,1,42,1,0,7,1,1`
 - `tests/loop_control.sk`: `break` / `continue`・ネストループ → 実行結果 `12,6,6`
 - `tests/bad_break.sk`: ループ外の `break` を診断
-- `tests/bad_null.sk`: ポインタ型注釈への int 代入を診断
+- `tests/foreign_handle.sk`: Clang Importer で Vulkan 風の不透明ハンドル
+  （`typedef struct VkHandle_T *VkHandle;`）を取り込み、生成・ハンドルID取得 → 実行結果 `7,1`
 - `tests/foreign_enum.sk`: C ヘッダーの enum を取り込み、定数参照と enum 引数/戻り値
   → 実行結果 `5,-1,5,0,-1`
 - `tests/bad_enum.sk`: 未知の enumerator を診断

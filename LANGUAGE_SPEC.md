@@ -100,6 +100,8 @@ primary    := INT | FLOAT | BOOL | CHAR | "null" | IDENT | IDENT "{" [IDENT ":" 
 `import "header.h";` で C ヘッダーを取り込むと、コンパイラがヘッダーを
 隔離解析して `extern fn` バインディングを生成し、プログラムに自動で
 取り込む（`header.h` はソースファイルからの相対パス）。
+`--clang <zig-or-clang>` を指定すると、軽量スキャナの代わりに Clang の
+JSON AST を使って解析する（不透明ハンドル `typedef struct X_T* X;` 等に対応）。
 
 `extern fn` 宣言は外部 C ABI の関数を宣言する（本体なし）。
 `shrike import <header.h>` でバインディングファイルだけを生成することもできる。
@@ -114,8 +116,12 @@ primary    := INT | FLOAT | BOOL | CHAR | "null" | IDENT | IDENT "{" [IDENT ":" 
   （`= 5` や `= -1` の整数値に対応、式による値指定は未対応）。
 - 構造体フィールドの配列（`int v[4];` → `v: [4]int;`）と、配列引数
   （`int v[4]` → ポインタ `*int` に減衰）に対応する。
-- 参照 / 複数レベルポインタ / `union` / 関数ポインタ / `double` などは
-  未対応で、ミスコンパイルせず診断エラーで失敗する。
+- Clang Importer では基本型（int/float/char/void）、ポインタ、struct、enum、
+  typedef（基本型・ポインタ・構造体・enum）、配列フィールド、不透明ハンドル、
+  関数宣言に対応する。typedef 名は解決済みの型に展開され、不透明ハンドルは
+  `struct X_T {}` + `*X_T` として参照する。
+- 参照 / 複数レベルポインタ / `union` / 関数ポインタ / `double` / `unsigned`・
+  `short`・`long` / 可変長引数などは未対応で、ミスコンパイルせず診断エラーで失敗する。
 - ヘッダー解析結果は「コンパイラバージョン + ヘッダー内容」の SHA-256 を
   キーに `.shrike-cache/` へキャッシュされ、変更がなければ再解析を省略する。
 - コンパイル結果（IR）も「コンパイラバージョン + ソース + 取り込んだ

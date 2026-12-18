@@ -10,7 +10,8 @@ src/
   parser.zig       -- 構文解析 (Parser, 再帰下降。import 文を収集)
   sema.zig         -- 型検査 / シンボル解決 (Analyzer, Checked)
   codegen.zig      -- AST -> LLVM IR テキスト (Gen, compileFunction)
-  cppimport.zig    -- C ヘッダー隔離解析 + バインディング生成 + キャッシュ
+  cppimport.zig    -- C ヘッダー隔離解析 + バインディング生成 + キャッシュ（軽量スキャナ）
+  clangimport.zig  -- Clang JSON AST ベースの C ヘッダー取り込み (--clang)
   fnkey.zig        -- 関数 AST の正規化シリアライズ + 呼び出し先収集
   main.zig         -- CLI 入口 (import 解決、関数/モジュールキャッシュ、--time)
 tests/
@@ -21,6 +22,7 @@ tests/
   foreign_arrays.sk -- C 構造体の配列フィールド取り込みサンプル
   null.sk          -- null・let 型注釈・再帰構造体ポインタサンプル
   bad_null.sk      -- 型注釈ミスの診断サンプル
+  foreign_handle.sk -- 不透明ハンドルの取り込みサンプル (--clang)
   loop_control.sk  -- break / continue（ネスト含む）サンプル
   bad_break.sk     -- ループ外 break の診断サンプル
   enums.sk         -- enum 宣言と Name.Member 参照サンプル
@@ -38,6 +40,8 @@ tests/
   cpp_dep/
     fastmath.h     -- 隔離対象の C ヘッダー
     fastmath.c     -- 隔離対象の C 実装
+    handles.h/.c   -- 不透明ハンドル（Vulkan 風 typedef struct X* H）のテスト用
+    bad_double.h   -- 未対応型 (double) の診断テスト用
 ```
 
 ## データフロー
@@ -71,6 +75,20 @@ header.h
   -> bindings.sk (extern fn ...;)
   -> Shrike コードが extern 関数として呼び出し、IR では declare を出力
   -> 実体は隔離された C/C++ 側を clang でビルドしたオブジェクトとリンク
+```
+
+Clang Importer (`--clang <zig-or-clang>`):
+
+```
+header.h
+  -> <cc> [-cc] -fsyntax-only -Xclang -ast-dump=json -x c header.h
+  -> std.json で AST を走査
+       - TypedefDecl  -> typedef 解決表 (全ファイルから収集、__ 始まりは除外)
+       - RecordDecl   -> struct 定義/不透明前方宣言 (対象ヘッダーのみ、union は診断)
+       - EnumDecl     -> enum 値（ConstantExpr.value、暗黙値は自動採番）
+       - FunctionDecl -> 戻り値型・ParmVarDecl（対象ヘッダーのみ、static/可変長は除外・診断）
+  -> C の qualType 文字列を Shrike 型へ変換（const/volatile 除去、配列、*、struct/enum/typedef）
+  -> bindings.sk を生成し .shrike-cache/clang-<hash>.bind へ保存
 ```
 
 ## フェーズ1の設計判断
@@ -133,14 +151,17 @@ header.h
 - LLVM C++ API を使わず IR テキストを出力する。
   理由: ホスト環境に LLVM 開発ファイルを要求せず、ビルド環境を最小化できる。
   別バックエンド追加時は codegen を差し替え可能。
-- C ヘッダー解析は Phase 1 プロトタイプとして独自の軽量スキャナで行う
-  （`extern "C"`, コメント, `#` ディレクティブ, 基本型 C ABI 宣言 + 単一レベル
-  ポインタ, `const`/`volatile`/`restrict` 無視）。`struct` / `enum` 定義・
-  `typedef struct` / `typedef enum`・基本型/ポインタ/構造体の `typedef` 別名・
-  構造体フィールドの配列・配列引数の減衰を解決して Shrike バインディングに含める。
-  C enum 型は ABI 上 int として扱う。
-  Phase 4 で Clang AST ベースの本格 Importer に置き換える。
-  解析器バージョンは `shrike-cppimport-v6`。
+- C ヘッダー取り込みは 2 系統:
+  1. 軽量スキャナ (`cppimport.zig`, 既定): 外部ツール不要で高速。
+     `extern "C"`・基本型・ポインタ・`struct`/`enum`/`typedef`・配列に対応。
+  2. Clang Importer (`clangimport.zig`, `--clang`): Clang の JSON AST を利用。
+     実ヘッダーに近い構文（不透明ハンドル、typedef 解決、enum 明示値など）を扱える。
+     現状 `double`・`unsigned`/`short`/`long`・`union`・関数ポインタ・可変長引数は
+     未対応で、黙って通さず診断エラーにする。
+     `zig cc` は `-Xclang -ast-dump=json` 時に終了コード非 0 を返すことがあるため、
+     stdout が JSON として解釈できれば成功とみなす。
+  Phase 4 で Clang Importer を本線（C++ クラス・MSVC ABI・COM 対応）へ拡張する。
+  解析器バージョンは `shrike-cppimport-v6` / `shrike-clangimport-v1`。
 - コンパイルキャッシュは単一ソース前提のファイル単位キャッシュ + 関数単位 IR
   キャッシュ。依存キーには呼び出し先シグネチャ・import ハッシュ・コンパイラ
   バージョンを含める。Phase 3 で複数モジュール・依存グラフ管理・常駐化へ拡張する。

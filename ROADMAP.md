@@ -41,9 +41,12 @@ C ヘッダーのポインタ引数・戻り値取り込み（`const` 修飾子�
 
 対象: Clang Importer、MSVC ABI、ラッパー生成、COM、Vulkan、DX12。
 
-プロトタイプ実装済み: `shrike import` による C ヘッダー隔離解析、
+プロトタイプ実装済み: `shrike import` による C ヘッダー隔離解析（軽量スキャナ）、
 `extern fn` バインディング生成、コンテンツアドレスキャッシュ、
-診断エラー（未対応型/ポインタ引数）。本格 Clang Importer はこれから。
+診断エラー（未対応型/ポインタ引数）。さらに `--clang` で Clang の JSON AST を
+使う Importer を追加（struct/enum/typedef/配列/不透明ハンドル/関数宣言、
+`zig cc -Xclang -ast-dump=json` を利用）。C++ クラス・MSVC ABI・COM・
+ラッパー生成・Vulkan/DX12 実ヘッダーの完全対応はこれから。
 
 ## Phase 5以降: 言語拡張、GPU、実用化
 

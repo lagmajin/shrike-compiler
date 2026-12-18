@@ -1,0 +1,12 @@
+import "cpp_dep/handles.h";
+
+fn main() -> int {
+  let h = vk_make_handle(7);
+  if (h == null) {
+    return 1;
+  }
+  print(vk_handle_id(h));
+  let h2: *VkHandle_T = null;
+  print(h2 == null);
+  return 0;
+}

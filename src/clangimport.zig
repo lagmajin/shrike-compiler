@@ -1,0 +1,524 @@
+const std = @import("std");
+const cppimport = @import("cppimport.zig");
+
+const RawParam = struct { name: []const u8, raw: []const u8 };
+const RawField = struct { name: []const u8, raw: []const u8 };
+const EnumItem = struct { name: []const u8, value: ?i64 };
+
+const RecordInfo = struct {
+  name: []const u8,
+  complete: bool,
+  is_union: bool = false,
+  fields: std.ArrayList(RawField),
+};
+
+const EnumInfo = struct {
+  name: []const u8,
+  items: std.ArrayList(EnumItem),
+};
+
+const FuncInfo = struct {
+  name: []const u8,
+  ret_raw: []const u8,
+  params: std.ArrayList(RawParam),
+  variadic: bool,
+  is_static: bool,
+  in_header: bool,
+};
+
+const TypeOrder = struct {
+  is_enum: bool,
+  name: []const u8,
+};
+
+const Ctx = struct {
+  alloc: std.mem.Allocator,
+  errors: std.ArrayList([]const u8),
+  typedefs: std.StringHashMap([]const u8),
+  records: std.StringHashMap(RecordInfo),
+  enums: std.StringHashMap(EnumInfo),
+  type_order: std.ArrayList(TypeOrder),
+  funcs: std.ArrayList(FuncInfo),
+  header_abs: []const u8,
+
+  fn err(self: *Ctx, msg: []const u8) void {
+    self.errors.append(msg) catch {};
+  }
+  fn errFmt(self: *Ctx, comptime fmt: []const u8, args: anytype) void {
+    const s = std.fmt.allocPrint(self.alloc, fmt, args) catch return;
+    self.errors.append(s) catch {};
+  }
+};
+
+fn getStr(obj: std.json.ObjectMap, key: []const u8) ?[]const u8 {
+  const v = obj.get(key) orelse return null;
+  return switch (v) {
+    .string => |s| s,
+    else => null,
+  };
+}
+
+fn getObj(obj: std.json.ObjectMap, key: []const u8) ?std.json.ObjectMap {
+  const v = obj.get(key) orelse return null;
+  return switch (v) {
+    .object => |o| o,
+    else => null,
+  };
+}
+
+fn getArr(obj: std.json.ObjectMap, key: []const u8) ?[]std.json.Value {
+  const v = obj.get(key) orelse return null;
+  return switch (v) {
+    .array => |a| a.items,
+    else => null,
+  };
+}
+
+fn getBool(obj: std.json.ObjectMap, key: []const u8) bool {
+  const v = obj.get(key) orelse return false;
+  return switch (v) {
+    .bool => |b| b,
+    else => false,
+  };
+}
+
+fn lowerCopy(alloc: std.mem.Allocator, s: []const u8) ![]u8 {
+  const out = try alloc.alloc(u8, s.len);
+  for (s, 0..) |c, i| {
+    out[i] = if (c == '\\') '/' else std.ascii.toLower(c);
+  }
+  return out;
+}
+
+fn samePath(alloc: std.mem.Allocator, a: []const u8, b: []const u8) bool {
+  const ra = std.fs.cwd().realpathAlloc(alloc, a) catch a;
+  const rb = std.fs.cwd().realpathAlloc(alloc, b) catch b;
+  const la = lowerCopy(alloc, ra) catch return false;
+  const lb = lowerCopy(alloc, rb) catch return false;
+  return std.mem.eql(u8, la, lb);
+}
+
+fn qualifyType(raw_in: []const u8) []const u8 {
+  return std.mem.trim(u8, raw_in, " \t\r\n");
+}
+
+fn stripQualifiers(raw_in: []const u8) []const u8 {
+  var s = qualifyType(raw_in);
+  while (true) {
+    if (std.mem.startsWith(u8, s, "const ")) {
+      s = std.mem.trimLeft(u8, s[6..], " ");
+      continue;
+    }
+    if (std.mem.startsWith(u8, s, "volatile ")) {
+      s = std.mem.trimLeft(u8, s[9..], " ");
+      continue;
+    }
+    if (std.mem.startsWith(u8, s, "restrict ")) {
+      s = std.mem.trimLeft(u8, s[9..], " ");
+      continue;
+    }
+    break;
+  }
+  while (true) {
+    if (std.mem.endsWith(u8, s, " const")) {
+      s = std.mem.trimRight(u8, s[0 .. s.len - 6], " ");
+      continue;
+    }
+    if (std.mem.endsWith(u8, s, " volatile")) {
+      s = std.mem.trimRight(u8, s[0 .. s.len - 9], " ");
+      continue;
+    }
+    break;
+  }
+  return s;
+}
+
+fn convertType(ctx: *Ctx, raw_in: []const u8, depth: usize) !?[]const u8 {
+  if (depth > 12) {
+    ctx.err("typedef resolution too deep (cycle?)");
+    return null;
+  }
+  var s = stripQualifiers(raw_in);
+  if (s.len == 0) return null;
+
+  // Reject function pointer / function types early.
+  if (std.mem.indexOfScalar(u8, s, '(') != null) {
+    ctx.errFmt("function pointer types are not supported: '{s}'", .{raw_in});
+    return null;
+  }
+
+  // Array types: clang prints e.g. "int[4]" or "struct FmVec[2]"
+  if (s.len > 0 and s[s.len - 1] == ']') {
+    const lb = std.mem.lastIndexOfScalar(u8, s, '[') orelse {
+      ctx.errFmt("unsupported C type '{s}'", .{raw_in});
+      return null;
+    };
+    const len_txt = std.mem.trim(u8, s[lb + 1 .. s.len - 1], " ");
+    const n = std.fmt.parseInt(usize, len_txt, 10) catch {
+      ctx.errFmt("unsupported array type '{s}'", .{raw_in});
+      return null;
+    };
+    const base_raw = std.mem.trim(u8, s[0..lb], " ");
+    if (std.mem.indexOfScalar(u8, base_raw, '[') != null) {
+      ctx.err("nested array types are not supported");
+      return null;
+    }
+    const base = try convertType(ctx, base_raw, depth + 1) orelse return null;
+    if (base.len > 0 and base[0] == '*') {
+      // arrays of pointers are allowed in Shrike only if elem is pointer type, which we represent
+      // as pointer element; supported via elem_kind Ptr*.
+    }
+    return try std.fmt.allocPrint(ctx.alloc, "[{d}]{s}", .{ n, base });
+  }
+
+  // Pointer suffix.
+  var stars: usize = 0;
+  while (s.len > 0 and s[s.len - 1] == '*') {
+    stars += 1;
+    s = std.mem.trimRight(u8, s[0 .. s.len - 1], " ");
+  }
+  s = stripQualifiers(s);
+
+  var base: []const u8 = undefined;
+  if (std.mem.startsWith(u8, s, "struct ")) {
+    base = try ctx.alloc.dupe(u8, std.mem.trim(u8, s[7..], " "));
+  } else if (std.mem.startsWith(u8, s, "union ")) {
+    ctx.errFmt("union types are not supported: '{s}'", .{raw_in});
+    return null;
+  } else if (std.mem.startsWith(u8, s, "enum ")) {
+    base = "int";
+  } else if (ctx.typedefs.get(s)) |td_raw| {
+    const converted = try convertType(ctx, td_raw, depth + 1) orelse return null;
+    base = converted;
+  } else if (std.mem.eql(u8, s, "int") or std.mem.eql(u8, s, "signed int") or std.mem.eql(u8, s, "signed")) {
+    base = "int";
+  } else if (std.mem.eql(u8, s, "float")) {
+    base = "float";
+  } else if (std.mem.eql(u8, s, "char") or std.mem.eql(u8, s, "signed char")) {
+    base = "char";
+  } else if (std.mem.eql(u8, s, "void")) {
+    base = "void";
+  } else if (std.mem.eql(u8, s, "double") or std.mem.eql(u8, s, "long double")) {
+    ctx.err("C 'double' is not supported yet");
+    return null;
+  } else {
+    ctx.errFmt("unsupported C type '{s}'", .{raw_in});
+    return null;
+  }
+
+  if (stars == 0) return base;
+  var cur = base;
+  var k: usize = 0;
+  while (k < stars) : (k += 1) {
+    if (cur.len > 0 and cur[0] == '*') {
+      ctx.errFmt("multi-level pointer type is not supported: '{s}'", .{raw_in});
+      return null;
+    }
+    if (cur.len > 0 and cur[0] == '[') {
+      ctx.errFmt("pointer to array type is not supported: '{s}'", .{raw_in});
+      return null;
+    }
+    cur = try std.fmt.allocPrint(ctx.alloc, "*{s}", .{cur});
+  }
+  return cur;
+}
+
+fn collectFunc(ctx: *Ctx, obj: std.json.ObjectMap) !void {
+  const name = getStr(obj, "name") orelse return;
+  if (name.len == 0 or std.mem.startsWith(u8, name, "__")) return;
+  const is_static = if (getStr(obj, "storageClass")) |sc| std.mem.eql(u8, sc, "static") else false;
+  if (is_static) return;
+
+  var in_header = true;
+  if (getObj(obj, "loc")) |loc| {
+    if (getStr(loc, "file")) |f| {
+      in_header = samePath(ctx.alloc, f, ctx.header_abs);
+    }
+  }
+  if (!in_header) return;
+
+  const type_obj = getObj(obj, "type") orelse return;
+  const qual = getStr(type_obj, "qualType") orelse return;
+  const variadic = std.mem.indexOf(u8, qual, "...") != null;
+
+  var ret_raw: []const u8 = "";
+  if (std.mem.indexOfScalar(u8, qual, '(')) |lp| {
+    ret_raw = std.mem.trim(u8, qual[0..lp], " ");
+  } else {
+    ret_raw = qual;
+  }
+
+  var params = std.ArrayList(RawParam).init(ctx.alloc);
+  if (getArr(obj, "inner")) |inner| {
+    for (inner) |child| {
+      switch (child) {
+        .object => |cobj| {
+          const kind = getStr(cobj, "kind") orelse continue;
+          if (!std.mem.eql(u8, kind, "ParmVarDecl")) continue;
+          const pname = getStr(cobj, "name") orelse "";
+          var praw: []const u8 = "";
+          if (getObj(cobj, "type")) |t| {
+            praw = getStr(t, "qualType") orelse "";
+          }
+          try params.append(.{ .name = pname, .raw = praw });
+        },
+        else => {},
+      }
+    }
+  }
+  try ctx.funcs.append(.{
+    .name = name,
+    .ret_raw = ret_raw,
+    .params = params,
+    .variadic = variadic,
+    .is_static = is_static,
+    .in_header = in_header,
+  });
+}
+
+fn collectDecl(ctx: *Ctx, node: std.json.Value) anyerror!void {
+  switch (node) {
+    .object => |obj| {
+      const kind = getStr(obj, "kind") orelse return;
+      if (std.mem.eql(u8, kind, "TranslationUnitDecl") or std.mem.eql(u8, kind, "LinkageSpecDecl") or
+        std.mem.eql(u8, kind, "NamespaceDecl"))
+      {
+        if (getArr(obj, "inner")) |inner| {
+          for (inner) |child| try collectDecl(ctx, child);
+        }
+        return;
+      }
+      if (std.mem.eql(u8, kind, "TypedefDecl")) {
+        const name = getStr(obj, "name") orelse return;
+        if (name.len == 0 or std.mem.startsWith(u8, name, "__")) return;
+        const t = getObj(obj, "type") orelse return;
+        const raw = getStr(t, "qualType") orelse return;
+        try ctx.typedefs.put(name, raw);
+        return;
+      }
+      if (std.mem.eql(u8, kind, "RecordDecl")) {
+        const name = getStr(obj, "name") orelse return;
+        if (name.len == 0 or std.mem.startsWith(u8, name, "__")) return;
+        const is_union = if (getStr(obj, "tagUsed")) |tg| std.mem.eql(u8, tg, "union") else false;
+        const complete = getBool(obj, "completeDefinition");
+        var fields = std.ArrayList(RawField).init(ctx.alloc);
+        if (getArr(obj, "inner")) |inner| {
+          for (inner) |child| {
+            switch (child) {
+              .object => |cobj| {
+                const ck = getStr(cobj, "kind") orelse continue;
+                if (!std.mem.eql(u8, ck, "FieldDecl")) continue;
+                const fname = getStr(cobj, "name") orelse "";
+                if (fname.len == 0) continue;
+                var fraw: []const u8 = "";
+                if (getObj(cobj, "type")) |t| {
+                  fraw = getStr(t, "qualType") orelse "";
+                }
+                try fields.append(.{ .name = fname, .raw = fraw });
+              },
+              else => {},
+            }
+          }
+        }
+        const gop = try ctx.records.getOrPut(name);
+        if (!gop.found_existing) {
+          gop.value_ptr.* = .{ .name = name, .complete = complete, .is_union = is_union, .fields = fields };
+          try ctx.type_order.append(.{ .is_enum = false, .name = name });
+        } else if (complete and !gop.value_ptr.complete) {
+          gop.value_ptr.* = .{ .name = name, .complete = complete, .is_union = is_union, .fields = fields };
+        }
+        return;
+      }
+      if (std.mem.eql(u8, kind, "EnumDecl")) {
+        const name = getStr(obj, "name") orelse return;
+        if (name.len == 0 or std.mem.startsWith(u8, name, "__")) return;
+        var items = std.ArrayList(EnumItem).init(ctx.alloc);
+        if (getArr(obj, "inner")) |inner| {
+          for (inner) |child| {
+            switch (child) {
+              .object => |cobj| {
+                const ck = getStr(cobj, "kind") orelse continue;
+                if (!std.mem.eql(u8, ck, "EnumConstantDecl")) continue;
+                const iname = getStr(cobj, "name") orelse continue;
+                var val: ?i64 = null;
+                if (getArr(cobj, "inner")) |cinner| {
+                  if (cinner.len > 0) {
+                    switch (cinner[0]) {
+                      .object => |vobj| {
+                        if (getStr(vobj, "value")) |vs| {
+                          val = std.fmt.parseInt(i64, std.mem.trim(u8, vs, " "), 10) catch null;
+                        }
+                      },
+                      else => {},
+                    }
+                  }
+                }
+                try items.append(.{ .name = iname, .value = val });
+              },
+              else => {},
+            }
+          }
+        }
+        const gop = try ctx.enums.getOrPut(name);
+        if (!gop.found_existing) {
+          gop.value_ptr.* = .{ .name = name, .items = items };
+          try ctx.type_order.append(.{ .is_enum = true, .name = name });
+        }
+        return;
+      }
+      if (std.mem.eql(u8, kind, "FunctionDecl")) {
+        try collectFunc(ctx, obj);
+        return;
+      }
+    },
+    else => {},
+  }
+}
+
+fn emitBindings(ctx: *Ctx, out: *std.ArrayList(u8)) !void {
+  const w = out.writer();
+  // Types
+  for (ctx.type_order.items) |to| {
+    if (to.is_enum) {
+      const ei = ctx.enums.get(to.name) orelse continue;
+      try w.print("enum {s} {{\n", .{ei.name});
+      var next_val: i64 = 0;
+      for (ei.items.items) |it| {
+        const v = it.value orelse next_val;
+        try w.print("  {s} = {d},\n", .{ it.name, v });
+        next_val = v + 1;
+      }
+      try out.appendSlice("};\n");
+    } else {
+      const ri = ctx.records.get(to.name) orelse continue;
+      if (ri.is_union) {
+        ctx.errFmt("union '{s}' is not supported", .{ri.name});
+        continue;
+      }
+      try w.print("struct {s} {{\n", .{ri.name});
+      if (ri.complete) {
+        for (ri.fields.items) |f| {
+          const ty = try convertType(ctx, f.raw, 0) orelse continue;
+          try w.print("  {s}: {s};\n", .{ f.name, ty });
+        }
+      }
+      try out.appendSlice("};\n");
+    }
+  }
+  // Functions
+  for (ctx.funcs.items) |*f| {
+    if (f.variadic) {
+      ctx.errFmt("variadic function '{s}' is not supported", .{f.name});
+      continue;
+    }
+    const ret = try convertType(ctx, f.ret_raw, 0) orelse continue;
+    var args = std.ArrayList(u8).init(ctx.alloc);
+    for (f.params.items, 0..) |p, i| {
+      const pty = try convertType(ctx, p.raw, 0) orelse {
+        continue;
+      };
+      if (i > 0) try args.appendSlice(", ");
+      var name_buf: [16]u8 = undefined;
+      const pname = if (p.name.len > 0) p.name else try std.fmt.bufPrint(&name_buf, "a{d}", .{i});
+      try args.writer().print("{s}: {s}", .{ pname, pty });
+    }
+    try w.print("extern fn {s}({s}) -> {s};\n", .{ f.name, args.items, ret });
+  }
+}
+
+pub fn importHeaderClang(
+  alloc: std.mem.Allocator,
+  header_path: []const u8,
+  header_text: []const u8,
+  cache_dir: []const u8,
+  cc_cmd: []const []const u8,
+) !cppimport.ImportResult {
+  const version = "shrike-clangimport-v1";
+  var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+  hasher.update(version);
+  hasher.update(header_text);
+  var digest: [32]u8 = undefined;
+  hasher.final(&digest);
+  const hex_arr = std.fmt.bytesToHex(digest, .lower);
+  const hash = try alloc.dupe(u8, &hex_arr);
+
+  std.fs.cwd().makePath(cache_dir) catch {};
+  const cache_path = try std.fmt.allocPrint(alloc, "{s}/clang-{s}.bind", .{ cache_dir, hash });
+
+  if (std.fs.cwd().readFileAlloc(alloc, cache_path, 16 * 1024 * 1024)) |cached| {
+    return .{
+      .bindings = cached,
+      .cache_hit = true,
+      .hash = hash,
+      .errors = std.ArrayList([]const u8).init(alloc),
+    };
+  } else |_| {}
+
+  var errors = std.ArrayList([]const u8).init(alloc);
+
+  var argv = std.ArrayList([]const u8).init(alloc);
+  for (cc_cmd) |c| try argv.append(c);
+  try argv.append("-fsyntax-only");
+  try argv.append("-Xclang");
+  try argv.append("-ast-dump=json");
+  try argv.append("-x");
+  try argv.append("c");
+  try argv.append(header_path);
+
+  const run = std.process.Child.run(.{
+    .allocator = alloc,
+    .argv = argv.items,
+    .max_output_bytes = 128 * 1024 * 1024,
+  }) catch |e| {
+    try errors.append(try std.fmt.allocPrint(alloc, "failed to run clang: {s}", .{@errorName(e)}));
+    return .{ .bindings = "", .cache_hit = false, .hash = hash, .errors = errors };
+  };
+
+  const trimmed_out = std.mem.trimLeft(u8, run.stdout, " \t\r\n");
+  const exited_ok = switch (run.term) {
+    .Exited => |code| code == 0,
+    else => false,
+  };
+  const looks_like_json = trimmed_out.len > 0 and trimmed_out[0] == '{';
+  if (!exited_ok and !looks_like_json) {
+    const stderr_txt = std.mem.trim(u8, run.stderr, " \t\r\n");
+    try errors.append(try std.fmt.allocPrint(alloc, "clang failed: {s}", .{stderr_txt}));
+    return .{ .bindings = "", .cache_hit = false, .hash = hash, .errors = errors };
+  }
+
+  const header_abs = std.fs.cwd().realpathAlloc(alloc, header_path) catch header_path;
+  var ctx = Ctx{
+    .alloc = alloc,
+    .errors = errors,
+    .typedefs = std.StringHashMap([]const u8).init(alloc),
+    .records = std.StringHashMap(RecordInfo).init(alloc),
+    .enums = std.StringHashMap(EnumInfo).init(alloc),
+    .type_order = std.ArrayList(TypeOrder).init(alloc),
+    .funcs = std.ArrayList(FuncInfo).init(alloc),
+    .header_abs = header_abs,
+  };
+
+  const parsed = std.json.parseFromSlice(std.json.Value, alloc, run.stdout, .{}) catch |e| {
+    try ctx.errors.append(try std.fmt.allocPrint(alloc, "failed to parse clang JSON: {s}", .{@errorName(e)}));
+    return .{ .bindings = "", .cache_hit = false, .hash = hash, .errors = ctx.errors };
+  };
+
+  try collectDecl(&ctx, parsed.value);
+
+  var out = std.ArrayList(u8).init(alloc);
+  try emitBindings(&ctx, &out);
+
+  if (ctx.errors.items.len == 0) {
+    if (std.fs.cwd().createFile(cache_path, .{})) |f| {
+      f.writeAll(out.items) catch {};
+      f.close();
+    } else |_| {}
+  }
+
+  return .{
+    .bindings = try out.toOwnedSlice(),
+    .cache_hit = false,
+    .hash = hash,
+    .errors = ctx.errors,
+  };
+}
