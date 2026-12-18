@@ -43,6 +43,21 @@ fn writeExpr(alloc: std.mem.Allocator, e: *const ast.Expr, out: *std.ArrayList(u
       try writeExpr(alloc, e.operand.?, out);
       try w.print(").{s}", .{e.text});
     },
+    .array_lit => {
+      try out.appendSlice("arr[");
+      for (e.args.items, 0..) |a, i| {
+        if (i > 0) try out.append(',');
+        try writeExpr(alloc, a, out);
+      }
+      try out.append(']');
+    },
+    .index => {
+      try out.appendSlice("index(");
+      try writeExpr(alloc, e.operand.?, out);
+      try out.append(',');
+      try writeExpr(alloc, e.rhs.?, out);
+      try out.append(')');
+    },
   }
 }
 

@@ -23,6 +23,13 @@ pub const Checked = struct {
 };
 
 fn validateType(t: ast.Ty, structs: *const std.StringHashMap(StructInfo), errors: *std.ArrayList([]const u8)) void {
+  if (t.kind == .Array) {
+    if (t.array_len == 0) errors.append("array length must be positive") catch {};
+    const et = t.elemOf().?;
+    if (et.kind == .Void) errors.append("array of void is not supported") catch {};
+    validateType(et, structs, errors);
+    return;
+  }
   if (t.kind == .Struct or t.kind == .PtrStruct) {
     if (!structs.contains(t.name)) errors.append("unknown struct type") catch {};
   }
@@ -61,7 +68,8 @@ const Analyzer = struct {
       .unary => {
         if (e.op == .addr) {
           const op = e.operand.?;
-          const ok = op.kind == .ident or op.kind == .field_access or (op.kind == .unary and op.op == .deref);
+          const ok = op.kind == .ident or op.kind == .field_access or op.kind == .index or
+            (op.kind == .unary and op.op == .deref);
           if (!ok) {
             self.err("address-of '&' requires a variable or field");
             return ast.tyInt;
@@ -109,8 +117,8 @@ const Analyzer = struct {
           .eq, .ne => {
             if (!lt.eql(rt)) {
               self.err("comparison operands must have the same type");
-            } else if (lt.kind == .Struct) {
-              self.err("cannot compare struct values");
+            } else if (lt.kind == .Struct or lt.kind == .Array) {
+              self.err("cannot compare aggregate values");
             }
             return ast.tyBool;
           },
@@ -187,6 +195,29 @@ const Analyzer = struct {
           if (!ok) self.err("unknown field in struct literal");
         }
         return .{ .kind = .Struct, .name = e.text };
+      },
+      .array_lit => {
+        if (e.args.items.len == 0) {
+          self.err("empty array literal is not supported");
+          return ast.tyInt;
+        }
+        const et = try self.checkExpr(e.args.items[0]);
+        if (et.kind == .Array) self.err("nested arrays are not supported");
+        for (e.args.items[1..]) |a| {
+          const t = try self.checkExpr(a);
+          if (!t.eql(et)) self.err("array literal element type mismatch");
+        }
+        return .{ .kind = .Array, .array_len = e.args.items.len, .elem_kind = et.kind, .elem_name = et.name };
+      },
+      .index => {
+        const bt = try self.checkExpr(e.operand.?);
+        const et = bt.elemOf() orelse {
+          self.err("indexing a non-array value");
+          return ast.tyInt;
+        };
+        const it = try self.checkExpr(e.rhs.?);
+        if (it.kind != .Int) self.err("array index must be int");
+        return et;
       },
       .field_access => {
         if (e.operand.?.kind == .ident and !self.vars.contains(e.operand.?.text)) {
@@ -314,6 +345,8 @@ pub fn analyze(
         }
       } else if (f.ty.kind == .PtrStruct) {
         if (!structs.contains(f.ty.name)) try errors.append("unknown struct type in pointer field");
+      } else if (f.ty.kind == .Array) {
+        validateType(f.ty, &structs, &errors);
       }
       for (sd.fields.items[0..fi]) |prev| {
         if (std.mem.eql(u8, prev.name, f.name)) try errors.append("duplicate field name in struct");
@@ -326,8 +359,10 @@ pub fn analyze(
     for (f.params.items, 0..) |p, i| {
       pslice[i] = p.ty;
       validateType(p.ty, &structs, &errors);
+      if (p.ty.kind == .Array) try errors.append("array by value in function parameter is not supported");
     }
     validateType(f.retTy, &structs, &errors);
+    if (f.retTy.kind == .Array) try errors.append("array by value in function return type is not supported");
     if (sigs.contains(f.name)) {
       try errors.append("duplicate function definition");
     }

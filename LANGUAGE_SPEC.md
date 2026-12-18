@@ -12,11 +12,11 @@ enumerator := IDENT ["=" ["-"] INT]
 fndef      := ["extern"] "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] block
 externDecl := "extern" "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] ";"
 param      := IDENT ":" typ
-typ        := ["*"] ("int" | "float" | "bool" | "char" | "void")
+typ        := ["*"] ("int" | "float" | "bool" | "char" | "void") | "[" INT "]" typ
 block      := "{" stmt* "}"
 stmt       := letStmt | assignStmt | ifStmt | whileStmt | returnStmt | exprStmt
 letStmt    := "let" IDENT "=" expr ";"
-assignStmt := (IDENT | "*" unary) "=" expr ";"
+assignStmt := (IDENT | "*" unary | postfix) "=" expr ";"
 ifStmt     := "if" "(" expr ")" block ["else" block]
 whileStmt  := "while" "(" expr ")" block
 returnStmt := "return" [expr] ";"
@@ -28,8 +28,8 @@ comparison := additive (("=="|"!="|"<"|"<="|">"|">=") additive)*
 additive   := multiplicative (("+"|"-") multiplicative)*
 multiplicative := unary (("*"|"/"|"%") unary)*
 unary      := "-" unary | "!" unary | "&" unary | "*" unary | postfix
-postfix    := primary ("(" [expr ("," expr)*] ")" | "." IDENT)*
-primary    := INT | FLOAT | BOOL | CHAR | IDENT | IDENT "{" [IDENT ":" expr ("," IDENT ":" expr)*] "}" | "(" expr ")"
+postfix    := primary ("(" [expr ("," expr)*] ")" | "." IDENT | "[" expr "]")*
+primary    := INT | FLOAT | BOOL | CHAR | IDENT | IDENT "{" [IDENT ":" expr ("," IDENT ":" expr)*] "}" | "[" [expr ("," expr)*] "]" | "(" expr ")"
 ```
 
 ## 型
@@ -74,6 +74,12 @@ primary    := INT | FLOAT | BOOL | CHAR | IDENT | IDENT "{" [IDENT ":" expr (","
 - `enum Name { A, B = 5, C }` で列挙型を宣言する。値は 0 から自動採番、`= <int>` で
   明示指定（負値可）する。`Name.A` でアクセスし、型は `int`（C enum と同じ ABI）。
   未知の enumerator は診断エラー。`Name` 自体を変数型として使うことはできない。
+- `[N]T` は長さ N（正の整数）の固定長配列型。要素型 T はプリミティブ・ポインタ・構造体。
+  多次元配列（`[2][2]int`）、配列へのポインタ（`*[4]int`）、配列の値渡し/戻り値は診断エラー。
+- `[e0, e1, ...]` は配列リテラル。全要素の型が一致しなければならない。空配列リテラルは不可。
+- `a[i]`: `a` は配列型、`i` は int。要素型を返す。非配列への添字付けは診断エラー。
+- `a[i] = e`: 要素型と e の型が一致必須。`&a[i]` で要素ポインタ（`*T`）を得られる。
+- 配列同士の比較（`==`/`!=`）は不可。
 
 ## エラー
 
@@ -97,6 +103,8 @@ primary    := INT | FLOAT | BOOL | CHAR | IDENT | IDENT "{" [IDENT ":" expr (","
 - `enum Name { ... }` と `typedef enum [Name] { ... } Alias;` を取り込み、Shrike の
   `enum` 宣言として出力する。enum 型を使う引数/戻り値は `int` として扱う
   （`= 5` や `= -1` の整数値に対応、式による値指定は未対応）。
+- 構造体フィールドの配列（`int v[4];` → `v: [4]int;`）と、配列引数
+  （`int v[4]` → ポインタ `*int` に減衰）に対応する。
 - 参照 / 複数レベルポインタ / `union` / 関数ポインタ / `double` などは
   未対応で、ミスコンパイルせず診断エラーで失敗する。
 - ヘッダー解析結果は「コンパイラバージョン + ヘッダー内容」の SHA-256 を

@@ -41,6 +41,11 @@ const Gen = struct {
       .Char => return "i8",
       .Void => return "void",
       .PtrInt, .PtrFloat, .PtrBool, .PtrChar, .PtrVoid, .PtrStruct => return "ptr",
+      .Array => {
+        const et = t.elemOf().?;
+        const es = try self.llTy(et);
+        return try std.fmt.allocPrint(self.alloc, "[{d} x {s}]", .{ t.array_len, es });
+      },
       .Struct => {
         const si = self.structs.get(t.name) orelse return "{}";
         var out = std.ArrayList(u8).init(self.alloc);
@@ -113,6 +118,9 @@ const Gen = struct {
           } else if (tgt.kind == .field_access) {
             const addr = try self.emitFieldAddr(tgt);
             try self.emit("  store {s} {s}, ptr {s}\n", .{ ty, v.s, addr });
+          } else if (tgt.kind == .index) {
+            const addr = try self.emitIndexAddr(tgt);
+            try self.emit("  store {s} {s}, ptr {s}\n", .{ ty, v.s, addr });
           }
           return;
         }
@@ -171,6 +179,40 @@ const Gen = struct {
         self.terminated = false;
       },
     }
+  }
+
+  fn baseAddr(self: *Gen, e: *ast.Expr) anyerror![]const u8 {
+    if (e.kind == .ident) {
+      const vi = self.vars.get(e.text) orelse return "null";
+      return vi.reg;
+    }
+    if (e.kind == .field_access) return try self.emitFieldAddr(e);
+    if (e.kind == .unary and e.op == .deref) {
+      const pv = try self.emitExpr(e.operand.?);
+      return pv.s;
+    }
+    if (e.kind == .index) {
+      return try self.emitIndexAddr(e);
+    }
+    const v = try self.emitExpr(e);
+    const tmp = try self.newTmp();
+    const st = try self.llTy(e.resolved_ty orelse ast.tyInt);
+    try self.emit("  {s} = alloca {s}\n", .{ tmp, st });
+    try self.emit("  store {s} {s}, ptr {s}\n", .{ st, v.s, tmp });
+    return tmp;
+  }
+
+  fn emitIndexAddr(self: *Gen, ix: *ast.Expr) anyerror![]const u8 {
+    const base = ix.operand.?;
+    const bty = base.resolved_ty orelse ast.tyInt;
+    if (bty.kind != .Array) return "null";
+    const elem = bty.elemOf().?;
+    const base_ptr = try self.baseAddr(base);
+    const idxv = try self.emitExpr(ix.rhs.?);
+    const et = try self.llTy(elem);
+    const t = try self.newTmp();
+    try self.emit("  {s} = getelementptr {s}, ptr {s}, i32 {s}\n", .{ t, et, base_ptr, idxv.s });
+    return t;
   }
 
   fn emitFieldAddr(self: *Gen, fe: *ast.Expr) anyerror![]const u8 {
@@ -247,6 +289,11 @@ const Gen = struct {
           if (op.kind == .unary and op.op == .deref) {
             const pv = try self.emitExpr(op.operand.?);
             return .{ .s = pv.s, .ty = pv.ty };
+          }
+          if (op.kind == .index) {
+            const addr = try self.emitIndexAddr(op);
+            const fty = op.resolved_ty orelse ast.tyInt;
+            return .{ .s = addr, .ty = ast.ptrTo(fty) };
           }
           return .{ .s = "null", .ty = .{ .kind = .PtrVoid } };
         }
@@ -357,6 +404,28 @@ const Gen = struct {
           }
         }
         return .{ .s = acc, .ty = .{ .kind = .Struct, .name = e.text } };
+      },
+      .array_lit => {
+        const arr_ty = e.resolved_ty orelse ast.tyInt;
+        const st = try self.llTy(arr_ty);
+        const elem = arr_ty.elemOf() orelse ast.tyInt;
+        const et = try self.llTy(elem);
+        var acc: []const u8 = "undef";
+        for (e.args.items, 0..) |a, i| {
+          const v = try self.emitExpr(a);
+          const nt = try self.newTmp();
+          try self.emit("  {s} = insertvalue {s} {s}, {s} {s}, {d}\n", .{ nt, st, acc, et, v.s, i });
+          acc = nt;
+        }
+        return .{ .s = acc, .ty = arr_ty };
+      },
+      .index => {
+        const et = e.resolved_ty orelse ast.tyInt;
+        const addr = try self.emitIndexAddr(e);
+        const t = try self.newTmp();
+        const ets = try self.llTy(et);
+        try self.emit("  {s} = load {s}, ptr {s}\n", .{ t, ets, addr });
+        return .{ .s = t, .ty = et };
       },
       .field_access => {
         if (e.enum_value) |ev| {

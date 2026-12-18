@@ -267,6 +267,32 @@ pub const Parser = struct {
   fn parseType(self: *Parser) ?ast.Ty {
     var stars: usize = 0;
     while (self.eatKind(.star)) stars += 1;
+    if (self.checkKind(.lbracket)) {
+      _ = self.advance();
+      if (self.peek().kind != .int) {
+        self.err("expected array length integer");
+        return null;
+      }
+      const len_tok = self.advance().text;
+      const n = std.fmt.parseInt(usize, len_tok, 10) catch 0;
+      if (!self.eatKind(.rbracket)) {
+        self.err("expected ']' in array type");
+        return null;
+      }
+      if (stars > 0) {
+        self.err("pointer to array is not supported");
+        return null;
+      }
+      const elem = self.parseType() orelse {
+        self.err("expected array element type");
+        return null;
+      };
+      if (elem.kind == .Array) {
+        self.err("nested arrays are not supported");
+        return null;
+      }
+      return .{ .kind = .Array, .array_len = n, .elem_kind = elem.kind, .elem_name = elem.name };
+    }
     if (self.peek().kind != .ident) return null;
     const t = self.advance().text;
     var base: ast.Ty = undefined;
@@ -529,6 +555,13 @@ pub const Parser = struct {
         e = n;
         continue;
       }
+      if (self.eatKind(.lbracket)) {
+        const idx = try self.parseExpr();
+        if (!self.eatKind(.rbracket)) self.err("expected ']'");
+        const n = try self.mkExpr(.{ .kind = .index, .operand = e, .rhs = idx });
+        e = n;
+        continue;
+      }
       break;
     }
     return e;
@@ -607,6 +640,18 @@ pub const Parser = struct {
         if (!self.eatKind(.rparen)) self.err("expected ')'");
         return e;
       },
+      .lbracket => {
+        _ = self.advance();
+        var args = std.ArrayList(*ast.Expr).init(self.alloc);
+        if (!self.checkKind(.rbracket)) {
+          while (true) {
+            try args.append(try self.parseExpr());
+            if (!self.eatKind(.comma)) break;
+          }
+        }
+        if (!self.eatKind(.rbracket)) self.err("expected ']' in array literal");
+        return try self.mkExpr(.{ .kind = .array_lit, .args = args });
+      },
       else => {
         self.err("unexpected token");
         _ = self.advance();
@@ -625,6 +670,7 @@ fn isAssignable(e: *ast.Expr) bool {
   if (e.kind == .ident) return true;
   if (e.kind == .unary and e.op == .deref) return true;
   if (e.kind == .field_access) return true;
+  if (e.kind == .index) return true;
   return false;
 }
 

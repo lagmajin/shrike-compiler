@@ -17,6 +17,8 @@ tests/
   sample.sk        -- 正常系サンプル
   float.sk         -- float 演算サンプル
   ops.sk           -- 論理演算・char リテラルサンプル
+  arrays.sk        -- 配列リテラル・添字・&a[i] サンプル
+  foreign_arrays.sk -- C 構造体の配列フィールド取り込みサンプル
   enums.sk         -- enum 宣言と Name.Member 参照サンプル
   bad_enum.sk      -- 未知 enumerator の診断サンプル
   foreign_enum.sk  -- C ヘッダー enum の取り込みサンプル
@@ -74,10 +76,14 @@ header.h
   (`*Expr`, `*Stmt`) で表現する。ノードはアリーナアロケータ上に確保する。
 - コード生成は LLVM IR テキストの直接出力とし、LLVM ライブラリへのリンクは
   行わない。ネイティブ化は既存の clang (`zig cc`) に委譲する。
-- 型は `struct { kind, name }` で表現する（`Ty`）。プリミティブ・単一レベルポインタ
-  (`PtrInt` 等)・構造体 (`Struct` / `PtrStruct`、名前付き) を表す。
+- 型は `struct { kind, name, array_len, elem_kind, elem_name }` で表現する（`Ty`）。
+  プリミティブ・単一レベルポインタ (`PtrInt` 等)・構造体 (`Struct` / `PtrStruct`、
+  名前付き)・固定長配列 (`Array`、要素は1段のみで `elem_kind`/`elem_name` に保持) を表す。
   LLVM IR ではポインタは opaque `ptr`、構造体はフィールド型を並べたリテラル
-  struct 型 (`{ i32, i32 }`) として展開する。
+  struct 型 (`{ i32, i32 }`)、配列は `[N x T]` として展開する。
+- 配列リテラルは `insertvalue [N x T] undef, ...` の連鎖、添字アクセスは
+  `getelementptr T, ptr <base>, i32 <idx>` + `load/store` で実現する。
+  `&a[i]` は同じ GEP の結果をポインタ値として返す。
 - sema は各式の解決済み型を `Expr.resolved_ty` に記録し、codegen はそれを
   参照して構造体フィールドの型や GEP の対象を決める。
 - 構造体の操作: リテラルは `insertvalue` の連鎖、フィールド参照は `getelementptr`
@@ -116,10 +122,11 @@ header.h
 - C ヘッダー解析は Phase 1 プロトタイプとして独自の軽量スキャナで行う
   （`extern "C"`, コメント, `#` ディレクティブ, 基本型 C ABI 宣言 + 単一レベル
   ポインタ, `const`/`volatile`/`restrict` 無視）。`struct` / `enum` 定義・
-  `typedef struct` / `typedef enum`・基本型/ポインタ/構造体の `typedef` 別名を
-  解決して Shrike バインディングに含める。C enum 型は ABI 上 int として扱う。
+  `typedef struct` / `typedef enum`・基本型/ポインタ/構造体の `typedef` 別名・
+  構造体フィールドの配列・配列引数の減衰を解決して Shrike バインディングに含める。
+  C enum 型は ABI 上 int として扱う。
   Phase 4 で Clang AST ベースの本格 Importer に置き換える。
-  解析器バージョンは `shrike-cppimport-v5`。
+  解析器バージョンは `shrike-cppimport-v6`。
 - コンパイルキャッシュは単一ソース前提のファイル単位キャッシュ + 関数単位 IR
   キャッシュ。依存キーには呼び出し先シグネチャ・import ハッシュ・コンパイラ
   バージョンを含める。Phase 3 で複数モジュール・依存グラフ管理・常駐化へ拡張する。
@@ -134,9 +141,9 @@ header.h
 - if/else で return が先行する場合の後続文は無視される簡易実装。
 - C インポートは C ABI の基本型宣言 + 単一レベルポインタ + `struct`/`enum`/`typedef` のみ。
   クラス・テンプレート・COM・複数レベルポインタ・union・関数ポインタ・
-  可変長/配列フィールド・double は未対応。
-- ポインタ演算、`null` リテラル、明示的キャスト、配列、RAII は未実装
-  （Phase 2 の残り）。
+  可変長配列・double は未対応。
+- ポインタ演算、`null` リテラル、明示的キャスト、多次元配列、配列の値渡し/戻り値、
+  RAII は未実装（Phase 2 の残り）。
 - 構造体の関数キャッシュキーには全構造体定義のシリアライズを含める
   （レイアウト変更時に呼び出し側の IR も無効化するため）。
 - 複数ファイルのモジュール化・ディスク上の永続モジュールは未着手（Phase 3）。

@@ -57,6 +57,8 @@ $fastmathC = Join-Path $root "tests\cpp_dep\fastmath.c"
 Invoke-ProgramTest "sample" "tests\sample.sk" "42`n0`n1`n2`n1"
 Invoke-ProgramTest "float" "tests\float.sk" "3.750000`n1`n1"
 Invoke-ProgramTest "ops" "tests\ops.sk" "1`n1`n0`n1"
+Invoke-ProgramTest "arrays" "tests\arrays.sk" "10`n30`n5`n99`n11`n145"
+Invoke-ProgramTest "foreign_arrays" "tests\foreign_arrays.sk" "10`n20`n28" $fastmathC
 Invoke-ProgramTest "enums" "tests\enums.sk" "2`n0`n5`n6`n-3`n5`n6"
 Invoke-ProgramTest "pointers" "tests\pointers.sk" "42`n43"
 Invoke-ProgramTest "structs" "tests\structs.sk" "10`n32`n20`n20`n8`n28`n20`n3`n7`n15`n3"

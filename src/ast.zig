@@ -1,13 +1,25 @@
 const std = @import("std");
 
-pub const TyKind = enum { Int, Float, Bool, Char, Void, PtrInt, PtrFloat, PtrBool, PtrChar, PtrVoid, Struct, PtrStruct };
+pub const TyKind = enum { Int, Float, Bool, Char, Void, PtrInt, PtrFloat, PtrBool, PtrChar, PtrVoid, Struct, PtrStruct, Array };
 
 pub const Ty = struct {
   kind: TyKind,
   name: []const u8 = "",
+  array_len: usize = 0,
+  elem_kind: TyKind = .Int,
+  elem_name: []const u8 = "",
 
   pub fn eql(a: Ty, b: Ty) bool {
-    return a.kind == b.kind and std.mem.eql(u8, a.name, b.name);
+    if (a.kind != b.kind) return false;
+    if (a.kind == .Array) {
+      return a.array_len == b.array_len and a.elem_kind == b.elem_kind and std.mem.eql(u8, a.elem_name, b.elem_name);
+    }
+    return std.mem.eql(u8, a.name, b.name);
+  }
+
+  pub fn elemOf(a: Ty) ?Ty {
+    if (a.kind != .Array) return null;
+    return Ty{ .kind = a.elem_kind, .name = a.elem_name };
   }
 };
 
@@ -49,6 +61,11 @@ pub fn ptrTo(t: Ty) Ty {
 }
 
 pub fn tyName(alloc: std.mem.Allocator, t: Ty) ![]const u8 {
+  if (t.kind == .Array) {
+    const et = t.elemOf().?;
+    const en = try tyName(alloc, et);
+    return try std.fmt.allocPrint(alloc, "[{d}]{s}", .{ t.array_len, en });
+  }
   if (t.name.len > 0) {
     if (t.kind == .PtrStruct) return try std.fmt.allocPrint(alloc, "*{s}", .{t.name});
     return try alloc.dupe(u8, t.name);
@@ -58,7 +75,7 @@ pub fn tyName(alloc: std.mem.Allocator, t: Ty) ![]const u8 {
 
 pub const Op = enum { add, sub, mul, div, mod, eq, ne, lt, le, gt, ge, neg, not, and_, or_, addr, deref };
 
-pub const ExprKind = enum { int_lit, float_lit, bool_lit, char_lit, ident, unary, binary, call, struct_lit, field_access };
+pub const ExprKind = enum { int_lit, float_lit, bool_lit, char_lit, ident, unary, binary, call, struct_lit, field_access, array_lit, index };
 
 pub const Expr = struct {
   kind: ExprKind,

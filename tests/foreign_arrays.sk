@@ -1,0 +1,10 @@
+import "cpp_dep/fastmath.h";
+
+fn main() -> int {
+  let a = FmArr { v: [1, 2, 3, 4] };
+  print(fm_arr_sum(&a));
+  a.v[1] = 20;
+  print(a.v[1]);
+  print(fm_arr_sum(&a));
+  return 0;
+}

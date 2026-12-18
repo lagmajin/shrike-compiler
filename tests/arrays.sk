@@ -1,0 +1,24 @@
+fn bump(p: *int) -> void {
+  *p = *p + 1;
+}
+
+fn main() -> int {
+  let a = [10, 20, 30, 40];
+  print(a[0]);
+  print(a[2]);
+  a[1] = 5;
+  print(a[1]);
+  let p = &a[3];
+  *p = 99;
+  print(a[3]);
+  bump(&a[0]);
+  print(a[0]);
+  let s = 0;
+  let i = 0;
+  while (i < 4) {
+    s = s + a[i];
+    i = i + 1;
+  }
+  print(s);
+  return 0;
+}

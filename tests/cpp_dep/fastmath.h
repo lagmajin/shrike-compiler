@@ -32,6 +32,12 @@ typedef enum FmStatus {
   FM_ERR = -1
 } FmStatus;
 
+struct FmArr {
+  int v[4];
+};
+
+int fm_arr_sum(const struct FmArr *a);
+
 int fm_vec_sum(const struct FmVec *v);
 int fm_point_sum(const FmPoint *p);
 int fm_vec_x(FmVecPtr v);

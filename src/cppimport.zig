@@ -239,16 +239,29 @@ fn parseStructDef(
       try errors.append("multi-level pointer struct fields are not supported");
       continue;
     }
-    if (idx + 1 < items.len) {
-      try errors.append("unsupported struct field syntax");
-      continue;
-    }
     if (idx >= items.len or !isIdentStart(items[idx][0])) {
       try errors.append("expected struct field name");
       continue;
     }
     const fname = items[idx];
-    const fty = try shrikeType(alloc, tr.base, stars);
+    idx += 1;
+    var arr_len: usize = 0;
+    if (idx + 2 < items.len and std.mem.eql(u8, items[idx], "[") and std.mem.eql(u8, items[idx + 2], "]")) {
+      arr_len = std.fmt.parseInt(usize, items[idx + 1], 10) catch blk: {
+        try errors.append("unsupported array length in struct field");
+        break :blk 0;
+      };
+      idx += 3;
+    }
+    if (idx != items.len) {
+      try errors.append("unsupported struct field syntax");
+      continue;
+    }
+    const base_ty = try shrikeType(alloc, tr.base, stars);
+    var fty: []const u8 = base_ty;
+    if (arr_len > 0) {
+      fty = try std.fmt.allocPrint(alloc, "[{d}]{s}", .{ arr_len, base_ty });
+    }
     try field_bindings.writer().print("  {s}: {s};\n", .{ fname, fty });
   }
 
@@ -537,6 +550,15 @@ fn parseDecl(
       pname = items[idx];
       idx += 1;
     }
+    // C array parameter decays to a pointer.
+    if (idx + 2 < items.len and std.mem.eql(u8, items[idx], "[") and std.mem.eql(u8, items[idx + 2], "]")) {
+      pstars += 1;
+      idx += 3;
+      if (pstars > 1) {
+        try errors.append("multi-level pointer parameters are not supported");
+        return;
+      }
+    }
     if (std.mem.eql(u8, pTr.base, "void") and pstars == 0 and pname.len == 0) continue;
     try params.append(.{ .base = pTr.base, .stars = pstars, .name = pname });
   }
@@ -562,7 +584,7 @@ pub fn importHeader(
   header_text: []const u8,
   cache_dir: []const u8,
 ) !ImportResult {
-  const version = "shrike-cppimport-v5";
+  const version = "shrike-cppimport-v6";
   var hasher = std.crypto.hash.sha2.Sha256.init(.{});
   hasher.update(version);
   hasher.update(header_text);
