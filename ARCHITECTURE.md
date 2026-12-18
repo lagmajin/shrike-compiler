@@ -164,8 +164,10 @@ header.h
 - ポインタ操作: `&x` は変数の alloca をそのままポインタ値として返し、
   `*p` は `load`、`*p = e` は `store` に変換する。
 - `break` / `continue` は codegen のループ文脈スタック (`loops`) に現在の
-  break 先 / continue 先ラベルを積んで分岐を出力する。sema はループ深さを
-  追跡し、ループ外では診断エラーにする。
+  break 先 / continue 先ラベルを積んで分岐を出力する。for ループでは continue 先を
+  step ブロックにし、body 末尾の通常フォールスルーも step へ分岐する。sema はループ深さを
+  追跡し、ループ外では診断エラーにする。for の init let は collectLets が再帰して
+  alloca を関数先頭にまとめて出す。
 - 変数スコープは Phase 1 では関数単位のフラットスコープとし、宣言順に可視。
 - 関数は `fn name(param: type, ...) -> retType { ... }` 形式。
 - `print` は `printf` にマッピングする（float は ABI に合わせて double へ fpext、

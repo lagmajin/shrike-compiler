@@ -431,6 +431,17 @@ const Analyzer = struct {
         try self.checkStmtList(s.then.items);
         self.loop_depth -= 1;
       },
+      .for_ => {
+        if (s.init_stmt) |init| try self.checkStmt(init);
+        if (s.cond) |c| {
+          const ct = try self.checkExpr(c);
+          if (ct.kind != .Bool) self.err("for condition must be bool");
+        }
+        self.loop_depth += 1;
+        try self.checkStmtList(s.then.items);
+        self.loop_depth -= 1;
+        if (s.step_stmt) |st| try self.checkStmt(st);
+      },
       .break_, .continue_ => {
         if (self.loop_depth == 0) self.err("break/continue outside loop");
       },

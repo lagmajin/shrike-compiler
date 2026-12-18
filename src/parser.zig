@@ -14,6 +14,12 @@ fn isTypeName(text: []const u8) bool {
     std.mem.eql(u8, text, "void");
 }
 
+fn isControlStart(text: []const u8) bool {
+  return std.mem.eql(u8, text, "if") or std.mem.eql(u8, text, "while") or
+    std.mem.eql(u8, text, "for") or std.mem.eql(u8, text, "return") or
+    std.mem.eql(u8, text, "break") or std.mem.eql(u8, text, "continue");
+}
+
 pub const Parser = struct {
   toks: std.ArrayList(Token),
   pos: usize = 0,
@@ -424,7 +430,7 @@ pub const Parser = struct {
       return;
     }
     // assignment: IDENT, *lv, or field chain '=' expr ';'
-    if (self.peek().kind == .ident or self.peek().kind == .star) {
+    if ((self.peek().kind == .ident or self.peek().kind == .star) and !isControlStart(self.peek().text)) {
       const save = self.pos;
       const lhs = try self.parseUnary();
       if (self.eatKind(.assign)) {
@@ -474,6 +480,59 @@ pub const Parser = struct {
       if (!self.eatKind(.rparen)) self.err("expected ')'");
       const body = try self.parseBlock();
       const s = try self.mkStmt(.{ .kind = .while_, .cond = cond, .then = body });
+      try stmts.append(s);
+      return;
+    }
+    if (self.eatText("for")) {
+      if (!self.eatKind(.lparen)) {
+        self.err("expected '(' after 'for'");
+        return;
+      }
+      var init_stmt: ?*ast.Stmt = null;
+      if (self.checkKind(.semicolon)) {
+        _ = self.advance();
+      } else {
+        var tmp = std.ArrayList(*ast.Stmt).init(self.alloc);
+        try self.parseStmt(&tmp);
+        if (tmp.items.len > 0) init_stmt = tmp.items[0];
+      }
+      var cond: ?*ast.Expr = null;
+      if (self.checkKind(.semicolon)) {
+        _ = self.advance();
+      } else {
+        cond = try self.parseExpr();
+        if (!self.eatKind(.semicolon)) self.err("expected ';' after for condition");
+      }
+      var step_stmt: ?*ast.Stmt = null;
+      if (!self.checkKind(.rparen)) {
+        const save = self.pos;
+        const lhs = try self.parseUnary();
+        if (self.eatKind(.assign)) {
+          if (isAssignable(lhs)) {
+            const value = try self.parseExpr();
+            if (lhs.kind == .ident) {
+              step_stmt = try self.mkStmt(.{ .kind = .assign, .name = lhs.text, .value = value });
+            } else {
+              step_stmt = try self.mkStmt(.{ .kind = .assign, .target = lhs, .value = value });
+            }
+          } else {
+            self.err("invalid assignment target in for step");
+          }
+        } else {
+          self.pos = save;
+          const e = try self.parseExpr();
+          step_stmt = try self.mkStmt(.{ .kind = .expr_stmt, .value = e });
+        }
+      }
+      if (!self.eatKind(.rparen)) self.err("expected ')' after for");
+      const body = try self.parseBlock();
+      const s = try self.mkStmt(.{
+        .kind = .for_,
+        .cond = cond,
+        .then = body,
+        .init_stmt = init_stmt,
+        .step_stmt = step_stmt,
+      });
       try stmts.append(s);
       return;
     }

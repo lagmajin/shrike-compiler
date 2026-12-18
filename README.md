@@ -30,7 +30,7 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
   `struct` / `enum` / `typedef` / 関数宣言を抽出（不透明ハンドル `typedef struct X* H;` 対応）
 - 共有ライブラリ: `export fn` で関数を DLL エクスポートし、`shrike build --shared` で
   `.dll` を生成、利用側は `extern fn` + `-l` でリンク可能
-- 制御構文（`if` / `else` / `while` / `return` / `break` / `continue`）
+- 制御構文（`if` / `else` / `while` / `for` / `return` / `break` / `continue`）
 - 式（算術演算子、比較演算子、論理 `&&` / `||`（短絡評価）、ビット演算 `&` `|` `^` `<<` `>>` `~`、単項 `-` / `!`、
   明示的キャスト `(uint)x` / `(*void)p` など、関数呼び出し、`print`）
 - セマンティック解析（未定義変数、再定義、型不一致、引数不一致、return 型不一致）
@@ -246,10 +246,10 @@ zig-out\bin\shrike.exe tests\foreign_handle.sk -o build\fh.ll --clang W:\Compile
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1
 ```
 
-実行・リンク・出力比較（23プログラム）、診断（6件）、関数単位差分コンパイル（4ケース）、
+実行・リンク・出力比較（24プログラム）、診断（6件）、関数単位差分コンパイル（4ケース）、
 C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依存無効化・stdint 到達性）、
 `shrike build` による vcpkg 風 C API ライブラリ・C++ ブリッジ・共有 DLL のビルド/実行、
-常駐モードまでを自動で検証する（計 50 チェック）。
+常駐モードまでを自動で検証する（計 51 チェック）。
 
 個別テスト:
 
@@ -268,6 +268,7 @@ C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依�
 - `tests/null.sk`: `null` 代入・`p == null` 比較・再帰構造体のポインタメンバ・`let` 型注釈
   → 実行結果 `0,1,42,1,0,7,1,1`
 - `tests/loop_control.sk`: `break` / `continue`・ネストループ → 実行結果 `12,6,6`
+- `tests/for_loops.sk`: C 風 `for (init; cond; step)`、`continue` が step へ、`break`、`for(;;)` → 実行結果 `15,8,3,4`
 - `tests/bad_break.sk`: ループ外の `break` を診断
 - `tests/foreign_handle.sk`: Clang Importer で Vulkan 風の不透明ハンドル
   （`typedef struct VkHandle_T *VkHandle;`）を取り込み、生成・ハンドルID取得 → 実行結果 `7,1`

@@ -109,6 +109,17 @@ fn writeStmt(alloc: std.mem.Allocator, s: *const ast.Stmt, out: *std.ArrayList(u
       for (s.then.items) |st| try writeStmt(alloc, st, out);
       try out.appendSlice("};");
     },
+    .for_ => {
+      try out.appendSlice("for(");
+      if (s.init_stmt) |i| try writeStmt(alloc, i, out);
+      try out.appendSlice(";");
+      if (s.cond) |c| try writeExpr(alloc, c, out);
+      try out.appendSlice(";");
+      if (s.step_stmt) |st| try writeStmt(alloc, st, out);
+      try out.appendSlice("){");
+      for (s.then.items) |st| try writeStmt(alloc, st, out);
+      try out.appendSlice("};");
+    },
     .return_ => {
       try out.appendSlice("ret(");
       if (s.value) |v| try writeExpr(alloc, v, out);
@@ -195,6 +206,12 @@ fn collectStmtCallees(alloc: std.mem.Allocator, s: *const ast.Stmt, set: *std.St
     },
     .while_ => {
       try collectExprCallees(alloc, s.cond.?, set);
+      for (s.then.items) |st| try collectStmtCallees(alloc, st, set);
+    },
+    .for_ => {
+      if (s.init_stmt) |i| try collectStmtCallees(alloc, i, set);
+      if (s.cond) |c| try collectExprCallees(alloc, c, set);
+      if (s.step_stmt) |st| try collectStmtCallees(alloc, st, set);
       for (s.then.items) |st| try collectStmtCallees(alloc, st, set);
     },
     .break_, .continue_ => {},

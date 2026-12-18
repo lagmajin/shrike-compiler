@@ -14,11 +14,12 @@ externDecl := "extern" "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] ";"
 param      := IDENT ":" typ
 typ        := ["*"...] ("int" | "uint" | "int64" | "uint64" | "float" | "double" | "bool" | "char" | "void") | "[" INT "]" typ   (ポインタは最大7段)
 block      := "{" stmt* "}"
-stmt       := letStmt | assignStmt | ifStmt | whileStmt | returnStmt | breakStmt | continueStmt | exprStmt
+stmt       := letStmt | assignStmt | ifStmt | whileStmt | forStmt | returnStmt | breakStmt | continueStmt | exprStmt
 letStmt    := "let" IDENT [":" typ] "=" expr ";"
 assignStmt := (IDENT | "*" unary | postfix) "=" expr ";"
 ifStmt     := "if" "(" expr ")" block ["else" block]
 whileStmt  := "while" "(" expr ")" block
+forStmt    := "for" "(" (letStmt | assignStmt | exprStmt | ";") ";" expr? ";" (assignStmt | expr)? ")" block
 returnStmt := "return" [expr] ";"
 breakStmt  := "break" ";"
 continueStmt := "continue" ";"
@@ -84,8 +85,10 @@ primary    := INT | FLOAT | DOUBLE | BOOL | CHAR | STRING | "null" | IDENT | IDE
 - 単項 `!`: bool に対して可。結果は bool。
 - 代入 `x = e;`: x は宣言済みで、`e` の型は x の型と一致しなければならない。
 - `if` / `while` の条件式は bool 型でなければならない。
-- `while` の条件式は bool 型。`break;` は最も内側の while を抜け、`continue;` は
-  その while の条件判定へ戻る。ループ外での `break` / `continue` は診断エラー。
+- `while` の条件式は bool 型。`break;` は最も内側の while/for を抜け、`continue;` は
+  while では条件判定へ、for では step 式の実行へ戻る。ループ外での `break` / `continue` は診断エラー。
+- `for (init; cond; step) body` は `init`（let/代入/式、空可）→ `cond`（空なら常真）→ body →
+  `step`（代入/式、空可）の順に実行する。`continue` は step を経てから cond へ戻る。
 - `return e;`: e の型は関数の戻り値型と一致しなければならない。
   void 関数では `return;` のみ可。
 - 関数呼び出し: 引数の個数と各引数の型が一致しなければならない。

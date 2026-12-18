@@ -109,7 +109,7 @@ pub const Expr = struct {
   resolved_ty: ?Ty = null,
 };
 
-pub const StmtKind = enum { let, assign, if_, while_, return_, expr_stmt, break_, continue_ };
+pub const StmtKind = enum { let, assign, if_, while_, for_, return_, expr_stmt, break_, continue_ };
 
 pub const Stmt = struct {
   kind: StmtKind,
@@ -120,6 +120,8 @@ pub const Stmt = struct {
   ty: ?Ty = null,
   then: std.ArrayList(*Stmt) = undefined,
   else_body: ?std.ArrayList(*Stmt) = null,
+  init_stmt: ?*Stmt = null,
+  step_stmt: ?*Stmt = null,
 };
 
 pub const Param = struct { name: []const u8, ty: Ty };

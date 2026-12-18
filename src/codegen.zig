@@ -295,6 +295,34 @@ const Gen = struct {
         try self.emit("{s}:\n", .{lend});
         self.terminated = false;
       },
+      .for_ => {
+        if (s.init_stmt) |istmt| try self.emitStmt(istmt);
+        const lcond = try self.newLabel();
+        const lbody = try self.newLabel();
+        const lstep = try self.newLabel();
+        const lend = try self.newLabel();
+        try self.emit("  br label %{s}\n", .{lcond});
+        try self.emit("{s}:\n", .{lcond});
+        self.terminated = false;
+        if (s.cond) |c| {
+          const cv = try self.emitExpr(c);
+          try self.emit("  br i1 {s}, label %{s}, label %{s}\n", .{ cv.s, lbody, lend });
+        } else {
+          try self.emit("  br label %{s}\n", .{lbody});
+        }
+        try self.emit("{s}:\n", .{lbody});
+        self.terminated = false;
+        try self.loops.append(.{ .brk = lend, .cont = lstep });
+        try self.emitStmtList(s.then.items);
+        _ = self.loops.pop();
+        if (!self.terminated) try self.emit("  br label %{s}\n", .{lstep});
+        try self.emit("{s}:\n", .{lstep});
+        self.terminated = false;
+        if (s.step_stmt) |st| try self.emitStmt(st);
+        if (!self.terminated) try self.emit("  br label %{s}\n", .{lcond});
+        try self.emit("{s}:\n", .{lend});
+        self.terminated = false;
+      },
       .break_ => {
         if (self.loops.items.len > 0) {
           const ctx = self.loops.items[self.loops.items.len - 1];
@@ -793,6 +821,13 @@ const Gen = struct {
           if (s.else_body) |eb| try self.collectLets(eb.items, fnVars);
         },
         .while_ => try self.collectLets(s.then.items, fnVars),
+        .for_ => {
+          if (s.init_stmt) |ist| {
+            var init_slice = [_]*ast.Stmt{ist};
+            try self.collectLets(&init_slice, fnVars);
+          }
+          try self.collectLets(s.then.items, fnVars);
+        },
         else => {},
       }
     }
