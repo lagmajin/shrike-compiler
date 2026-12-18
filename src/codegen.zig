@@ -137,7 +137,8 @@ const Gen = struct {
         return .{ .s = if (e.bval) "true" else "false", .ty = .Bool };
       },
       .char_lit => {
-        return .{ .s = "0", .ty = .Char };
+        const s = try std.fmt.allocPrint(self.alloc, "{d}", .{e.ival});
+        return .{ .s = s, .ty = .Char };
       },
       .ident => {
         const vi = self.vars.get(e.text) orelse return .{ .s = "0", .ty = .Int };
@@ -153,8 +154,8 @@ const Gen = struct {
             try self.emit("  {s} = fsub float 0.0, {s}\n", .{ t, v.s });
             return .{ .s = t, .ty = .Float };
           }
-          try self.emit("  {s} = sub i32 0, {s}\n", .{ t, v.s });
-          return .{ .s = t, .ty = .Int };
+          try self.emit("  {s} = sub {s} 0, {s}\n", .{ t, llTy(v.ty), v.s });
+          return .{ .s = t, .ty = v.ty };
         }
         try self.emit("  {s} = xor i1 {s}, true\n", .{ t, v.s });
         return .{ .s = t, .ty = .Bool };
@@ -183,8 +184,8 @@ const Gen = struct {
               .div => "sdiv",
               else => "srem",
             };
-            try self.emit("  {s} = {s} i32 {s}, {s}\n", .{ t, ins, l.s, r.s });
-            return .{ .s = t, .ty = .Int };
+            try self.emit("  {s} = {s} {s} {s}, {s}\n", .{ t, ins, llTy(l.ty), l.s, r.s });
+            return .{ .s = t, .ty = l.ty };
           },
           .eq, .ne, .lt, .le, .gt, .ge => {
             if (l.ty == .Float) {
@@ -209,8 +210,13 @@ const Gen = struct {
                 .gt => "sgt",
                 else => "sge",
               };
-              try self.emit("  {s} = icmp {s} i32 {s}, {s}\n", .{ t, pred, l.s, r.s });
+              try self.emit("  {s} = icmp {s} {s} {s}, {s}\n", .{ t, pred, llTy(l.ty), l.s, r.s });
             }
+            return .{ .s = t, .ty = .Bool };
+          },
+          .and_, .or_ => {
+            const ins: []const u8 = if (e.op == .and_) "and" else "or";
+            try self.emit("  {s} = {s} i1 {s}, {s}\n", .{ t, ins, l.s, r.s });
             return .{ .s = t, .ty = .Bool };
           },
           else => return .{ .s = "0", .ty = .Int },
@@ -229,6 +235,11 @@ const Gen = struct {
           } else if (v.ty == .Bool) {
             const z = try self.newTmp();
             try self.emit("  {s} = zext i1 {s} to i32\n", .{ z, v.s });
+            try self.emitGlobal("  @.fmt{d} = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n", .{id});
+            try self.emit("  %tp{d} = call i32 (ptr, ...) @printf(ptr @.fmt{d}, i32 {s})\n", .{ id, id, z });
+          } else if (v.ty == .Char) {
+            const z = try self.newTmp();
+            try self.emit("  {s} = zext i8 {s} to i32\n", .{ z, v.s });
             try self.emitGlobal("  @.fmt{d} = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n", .{id});
             try self.emit("  %tp{d} = call i32 (ptr, ...) @printf(ptr @.fmt{d}, i32 {s})\n", .{ id, id, z });
           } else {

@@ -19,12 +19,14 @@ pub const Parser = struct {
   pos: usize = 0,
   alloc: std.mem.Allocator,
   errors: std.ArrayList([]const u8),
+  imports: std.ArrayList([]const u8),
 
   pub fn init(toks: std.ArrayList(Token), alloc: std.mem.Allocator) Parser {
     return .{
       .toks = toks,
       .alloc = alloc,
       .errors = std.ArrayList([]const u8).init(alloc),
+      .imports = std.ArrayList([]const u8).init(alloc),
     };
   }
 
@@ -76,6 +78,19 @@ pub const Parser = struct {
   pub fn parseProgram(self: *Parser) ParseErr!std.ArrayList(ast.Function) {
     var funcs = std.ArrayList(ast.Function).init(self.alloc);
     while (self.peek().kind != .eof) {
+      if (self.peek().kind == .ident and std.mem.eql(u8, self.peek().text, "import")) {
+        _ = self.advance();
+        if (self.peek().kind != .string) {
+          self.err("expected string literal after 'import'");
+          while (self.peek().kind != .eof and !self.checkKind(.semicolon)) _ = self.advance();
+          if (self.checkKind(.semicolon)) _ = self.advance();
+          continue;
+        }
+        const path = self.advance().text;
+        if (!self.eatKind(.semicolon)) self.err("expected ';' after import");
+        try self.imports.append(path);
+        continue;
+      }
       try self.parseFn(&funcs);
     }
     return funcs;
@@ -253,7 +268,27 @@ pub const Parser = struct {
   }
 
   fn parseExpr(self: *Parser) ParseErr!*ast.Expr {
-    return self.parseComparison();
+    return self.parseLogicalOr();
+  }
+
+  fn parseLogicalOr(self: *Parser) ParseErr!*ast.Expr {
+    var lhs = try self.parseLogicalAnd();
+    while (self.eatKind(.pipe_pipe)) {
+      const rhs = try self.parseLogicalAnd();
+      const n = try self.mkExpr(.{ .kind = .binary, .op = .or_, .lhs = lhs, .rhs = rhs });
+      lhs = n;
+    }
+    return lhs;
+  }
+
+  fn parseLogicalAnd(self: *Parser) ParseErr!*ast.Expr {
+    var lhs = try self.parseComparison();
+    while (self.eatKind(.amp_amp)) {
+      const rhs = try self.parseComparison();
+      const n = try self.mkExpr(.{ .kind = .binary, .op = .and_, .lhs = lhs, .rhs = rhs });
+      lhs = n;
+    }
+    return lhs;
   }
 
   fn parseComparison(self: *Parser) ParseErr!*ast.Expr {
@@ -363,7 +398,23 @@ pub const Parser = struct {
       },
       .char => {
         _ = self.advance();
-        return try self.mkExpr(.{ .kind = .char_lit, .text = t.text });
+        var v: i64 = 0;
+        if (t.text.len > 0) {
+          if (t.text[0] == '\\' and t.text.len > 1) {
+            v = switch (t.text[1]) {
+              'n' => 10,
+              't' => 9,
+              'r' => 13,
+              '0' => 0,
+              '\\' => 92,
+              '\'' => 39,
+              else => t.text[1],
+            };
+          } else {
+            v = t.text[0];
+          }
+        }
+        return try self.mkExpr(.{ .kind = .char_lit, .text = t.text, .ival = v });
       },
       .ident => {
         _ = self.advance();

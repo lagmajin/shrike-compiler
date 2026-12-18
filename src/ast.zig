@@ -2,7 +2,7 @@ const std = @import("std");
 
 pub const Ty = enum { Int, Float, Bool, Char, Void };
 
-pub const Op = enum { add, sub, mul, div, mod, eq, ne, lt, le, gt, ge, neg, not };
+pub const Op = enum { add, sub, mul, div, mod, eq, ne, lt, le, gt, ge, neg, not, and_, or_ };
 
 pub const ExprKind = enum { int_lit, float_lit, bool_lit, char_lit, ident, unary, binary, call };
 

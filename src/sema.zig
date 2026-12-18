@@ -70,6 +70,12 @@ const Analyzer = struct {
             }
             return .Bool;
           },
+          .and_, .or_ => {
+            if (lt != .Bool or rt != .Bool) {
+              self.err("logical operators '&&' and '||' require bool operands");
+            }
+            return .Bool;
+          },
           else => return .Bool,
         }
       },

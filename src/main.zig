@@ -5,9 +5,12 @@ const sema = @import("sema.zig");
 const codegen = @import("codegen.zig");
 const cppimport = @import("cppimport.zig");
 
+const COMPILER_VERSION = "shrike-0.1.1";
+const DEFAULT_CACHE_DIR = ".shrike-cache";
+
 fn printUsage() void {
   std.debug.print("usage:\n", .{});
-  std.debug.print("  shrike <input.sk> [-o output.ll]\n", .{});
+  std.debug.print("  shrike <input.sk> [-o output.ll] [--cache dir] [--time]\n", .{});
   std.debug.print("  shrike import <header.h> [-o bindings.sk] [--cache dir]\n", .{});
 }
 
@@ -20,6 +23,30 @@ fn writeOut(path: ?[]const u8, data: []const u8) void {
   } else {
     std.debug.print("{s}", .{data});
   }
+}
+
+fn readFileOrExit(alloc: std.mem.Allocator, path: []const u8) []const u8 {
+  return std.fs.cwd().readFileAlloc(alloc, path, 64 * 1024 * 1024) catch |e| {
+    std.debug.print("error: cannot read '{s}': {s}\n", .{ path, @errorName(e) });
+    std.process.exit(1);
+  };
+}
+
+fn clockNow(c: *?std.time.Timer) u64 {
+  if (c.*) |*t| return t.read();
+  return 0;
+}
+
+fn cacheKey(alloc: std.mem.Allocator, parts: []const []const u8) ![]const u8 {
+  var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+  for (parts) |p| {
+    hasher.update(p);
+    hasher.update("\x00");
+  }
+  var digest: [32]u8 = undefined;
+  hasher.final(&digest);
+  const hex = std.fmt.bytesToHex(digest, .lower);
+  return try alloc.dupe(u8, &hex);
 }
 
 pub fn main() !void {
@@ -42,7 +69,7 @@ pub fn main() !void {
     }
     const header_path = args[2];
     var output_path: ?[]const u8 = null;
-    var cache_dir: []const u8 = ".shrike-cache";
+    var cache_dir: []const u8 = DEFAULT_CACHE_DIR;
     var i: usize = 3;
     while (i < args.len) : (i += 1) {
       if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
@@ -53,10 +80,7 @@ pub fn main() !void {
         i += 1;
       }
     }
-    const header = std.fs.cwd().readFileAlloc(alloc, header_path, 64 * 1024 * 1024) catch |e| {
-      std.debug.print("error: cannot read '{s}': {s}\n", .{ header_path, @errorName(e) });
-      std.process.exit(1);
-    };
+    const header = readFileOrExit(alloc, header_path);
     const res = try cppimport.importHeader(alloc, header, cache_dir);
     std.debug.print("cpp-import: {s} ({s})\n", .{ if (res.cache_hit) "cache hit" else "cache miss", res.hash });
     for (res.errors.items) |er| {
@@ -67,44 +91,132 @@ pub fn main() !void {
     return;
   }
 
+  // compile mode
   const input_path = args[1];
   var output_path: ?[]const u8 = null;
+  var cache_dir: []const u8 = DEFAULT_CACHE_DIR;
+  var show_time = false;
   var i: usize = 2;
   while (i < args.len) : (i += 1) {
     if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
       output_path = args[i + 1];
       i += 1;
+    } else if (std.mem.eql(u8, args[i], "--cache") and i + 1 < args.len) {
+      cache_dir = args[i + 1];
+      i += 1;
+    } else if (std.mem.eql(u8, args[i], "--time")) {
+      show_time = true;
     }
   }
 
-  const src = std.fs.cwd().readFileAlloc(alloc, input_path, 64 * 1024 * 1024) catch |e| {
-    std.debug.print("error: cannot read '{s}': {s}\n", .{ input_path, @errorName(e) });
-    std.process.exit(1);
-  };
+  var clock: ?std.time.Timer = if (show_time) (std.time.Timer.start() catch null) else null;
+  var t_lex: u64 = 0;
+  var t_parse: u64 = 0;
+  var t_import: u64 = 0;
+  var t_sema: u64 = 0;
+  var t_codegen: u64 = 0;
+  var t_cache: u64 = 0;
 
+  const src = readFileOrExit(alloc, input_path);
+
+  var ck = clockNow(&clock);
   const toks = try lexer.tokenize(src, alloc);
+  t_lex = clockNow(&clock) - ck;
+
+  ck = clockNow(&clock);
   var p = parser.Parser.init(toks, alloc);
   var funcs = try p.parseProgram();
+  t_parse = clockNow(&clock) - ck;
 
   var had_error = false;
   for (p.errors.items) |er| {
     std.debug.print("error: parse: {s}\n", .{er});
     had_error = true;
   }
+  if (had_error) std.process.exit(1);
 
+  // Resolve "import \"path\";" declarations as isolated C headers.
+  ck = clockNow(&clock);
+  var import_hashes = std.ArrayList([]const u8).init(alloc);
+  const src_dir = std.fs.path.dirname(input_path) orelse ".";
+  for (p.imports.items) |imp| {
+    const full = try std.fs.path.join(alloc, &.{ src_dir, imp });
+    const header = readFileOrExit(alloc, full);
+    const res = try cppimport.importHeader(alloc, header, cache_dir);
+    std.debug.print("cpp-import: {s} -> {s} ({s})\n", .{ imp, if (res.cache_hit) "cache hit" else "cache miss", res.hash });
+    for (res.errors.items) |er| {
+      std.debug.print("error: cpp-import: {s}\n", .{er});
+      had_error = true;
+    }
+    if (had_error) std.process.exit(1);
+    try import_hashes.append(res.hash);
+
+    const btoks = try lexer.tokenize(res.bindings, alloc);
+    var bp = parser.Parser.init(btoks, alloc);
+    const bfuncs = try bp.parseProgram();
+    for (bp.errors.items) |er| {
+      std.debug.print("error: bindings for '{s}': {s}\n", .{ imp, er });
+      had_error = true;
+    }
+    if (had_error) std.process.exit(1);
+    for (bfuncs.items) |bf| try funcs.append(bf);
+  }
+  t_import = clockNow(&clock) - ck;
+
+  // Content-addressed compilation cache (source + import hashes + compiler version).
+  ck = clockNow(&clock);
+  var key_parts = std.ArrayList([]const u8).init(alloc);
+  try key_parts.append(COMPILER_VERSION);
+  try key_parts.append("compile");
+  try key_parts.append(src);
+  for (import_hashes.items) |h| try key_parts.append(h);
+  const key = try cacheKey(alloc, key_parts.items);
+  std.fs.cwd().makePath(cache_dir) catch {};
+  const cc_path = try std.fmt.allocPrint(alloc, "{s}/cc-{s}.ll", .{ cache_dir, key });
+
+  if (std.fs.cwd().readFileAlloc(alloc, cc_path, 64 * 1024 * 1024)) |cached_ir| {
+    t_cache = clockNow(&clock) - ck;
+    std.debug.print("compile-cache: hit ({s})\n", .{key});
+    if (show_time) {
+      std.debug.print("timing: lex={d}us parse={d}us imports={d}us cache={d}us total={d}us\n", .{
+        t_lex / 1000, t_parse / 1000, t_import / 1000, t_cache / 1000, clockNow(&clock) / 1000,
+      });
+    }
+    writeOut(output_path, cached_ir);
+    return;
+  } else |_| {}
+  t_cache = clockNow(&clock) - ck;
+
+  ck = clockNow(&clock);
   var checked = try sema.analyze(alloc, &funcs);
   for (checked.errors.items) |er| {
     std.debug.print("error: {s}\n", .{er});
     had_error = true;
   }
-
   if (had_error) std.process.exit(1);
-
   if (!checked.sigs.contains("main")) {
     std.debug.print("error: no 'main' function found\n", .{});
     std.process.exit(1);
   }
+  t_sema = clockNow(&clock) - ck;
 
+  ck = clockNow(&clock);
   const ir = try codegen.generate(alloc, funcs.items, &checked);
+  t_codegen = clockNow(&clock) - ck;
+
+  ck = clockNow(&clock);
+  if (std.fs.cwd().createFile(cc_path, .{})) |f| {
+    f.writeAll(ir) catch {};
+    f.close();
+  } else |_| {}
+  t_codegen += clockNow(&clock) - ck;
+  std.debug.print("compile-cache: miss ({s})\n", .{key});
+
+  if (show_time) {
+    std.debug.print("timing: lex={d}us parse={d}us imports={d}us sema={d}us codegen={d}us cache={d}us total={d}us\n", .{
+      t_lex / 1000, t_parse / 1000, t_import / 1000, t_sema / 1000, t_codegen / 1000, t_cache / 1000, clockNow(&clock) / 1000,
+    });
+  }
+
   writeOut(output_path, ir);
 }

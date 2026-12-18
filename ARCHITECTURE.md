@@ -7,16 +7,18 @@ build.zig          -- ビルド定義 (shrike 実行可能ファイル)
 src/
   ast.zig          -- AST ノード定義 (構造体 + ポインタで再帰を表現)
   lexer.zig        -- 字句解析 (TokKind, Token, tokenize)
-  parser.zig       -- 構文解析 (Parser, 再帰下降)
+  parser.zig       -- 構文解析 (Parser, 再帰下降。import 文を収集)
   sema.zig         -- 型検査 / シンボル解決 (Analyzer, Checked)
   codegen.zig      -- AST -> LLVM IR テキスト (Gen, generate)
   cppimport.zig    -- C ヘッダー隔離解析 + バインディング生成 + キャッシュ
-  main.zig         -- CLI 入口
+  main.zig         -- CLI 入口 (import 解決、コンパイルキャッシュ、--time)
 tests/
   sample.sk        -- 正常系サンプル
   float.sk         -- float 演算サンプル
+  ops.sk           -- 論理演算・char リテラルサンプル
   bad_types.sk     -- 診断系サンプル
-  use_foreign.sk   -- 外部 C 関数呼び出しサンプル
+  use_foreign.sk   -- 外部 C 関数呼び出し（手動バインディング）
+  use_foreign_import.sk -- import 文による外部 C 関数呼び出し
   cpp_dep/
     fastmath.h     -- 隔離対象の C ヘッダー
     fastmath.c     -- 隔離対象の C 実装
@@ -27,10 +29,15 @@ tests/
 ```
 source.sk
   -> lexer.tokenize()      : std.ArrayList(Token)
-  -> Parser.parseProgram() : std.ArrayList(Function)
+  -> Parser.parseProgram() : std.ArrayList(Function) + imports[]
+  -> import 解決 (main)    : 各 "import \"h\";" を cppimport でバインディング化し
+                             トークン化・パースして extern 関数を funcs に追加
+  -> compile cache 確認    : sha256(compiler ver + source + import hashes)
+       hit : キャッシュ済み IR を出力して終了
+       miss: 次のフェーズへ
   -> sema.analyze()        : Checked { sigs, fnVars, errors }
   -> codegen.generate()    : []u8 (LLVM IR テキスト)
-  -> .ll ファイル出力
+  -> .ll ファイル出力 + キャッシュ保存
 ```
 
 C/C++ 依存の隔離:
@@ -57,10 +64,18 @@ header.h
 - 型は `int`, `float`, `bool`, `char`, `void` の5種。
 - 変数スコープは Phase 1 では関数単位のフラットスコープとし、宣言順に可視。
 - 関数は `fn name(param: type, ...) -> retType { ... }` 形式。
-- `print` は `printf` にマッピングする（float は ABI に合わせて double へ fpext）。
+- `print` は `printf` にマッピングする（float は ABI に合わせて double へ fpext、
+  char は i8 から i32 へ zext）。
 - 外部 C 依存は「ヘッダーを解析して軽量バインディングへ変換し、コンテンツ
   アドレスキャッシュに載せる」方式で隔離する。未対応型・ポインタ引数などは
   黙って通さず診断エラーにする。
+- `import "header.h";` はパーサがパスを収集し、main が解決する。バインディングは
+  通常の Shrike ソース（`extern fn` 列）としてパースして関数表に合流させる。
+- コンパイル全体の結果もコンテンツアドレスでキャッシュする。キーには
+  コンパイラバージョン（`COMPILER_VERSION`）を含め、コンパイラ更新時に
+  古い IR が再利用されないようにする。
+- `--time` で lex / parse / imports / sema / codegen / cache / total の
+  マイクロ秒 breakdown を出力する。
 
 ## 設計上のトレードオフ
 
@@ -70,16 +85,17 @@ header.h
 - C ヘッダー解析は Phase 1 プロトタイプとして独自の軽量スキャナで行う
   （`extern "C"`, コメント, `#` ディレクティブ, 基本型 C ABI 宣言のみ対応）。
   Phase 4 で Clang AST ベースの本格 Importer に置き換える。
+- コンパイルキャッシュは現状ファイル単位・単一ソースのみ。Phase 3 で
+  モジュール単位・関数単位の差分コンパイルと依存グラフ管理へ拡張する。
+- 論理 `&&` / `||` は短絡評価せず両辺を評価する（Phase 1 の簡易実装）。
 - 字句解析・構文解析はシングルスレッドのシンプルな実装。
-  Phase 3 以降で永続モジュールや差分コンパイルと合わせて最適化する。
 - メモリはアリーナアロケータで一括管理し、フェーズ1では解放を省略している。
 
 ## 既知の制限 (Phase 1)
 
-- char リテラルの値は未解析（0 として扱う）。
 - ブロックごとのスコープは未実装（関数単位スコープ）。
-- `&&` / `||` は未実装。
+- `&&` / `||` の短絡評価は未実装。
 - if/else で return が先行する場合の後続文は無視される簡易実装。
-- C++ インポートは C ABI の基本型宣言のみ。クラス・テンプレート・COM・
+- C インポートは C ABI の基本型宣言のみ。クラス・テンプレート・COM・
   ポインタ引数・double は未対応。
-- バインディングの取り込みは手動連結（将来は `import` 文で自動化）。
+- 複数ファイルのモジュール化・差分コンパイル・常駐化は未着手（Phase 3）。

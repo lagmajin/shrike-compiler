@@ -1,0 +1,7 @@
+import "cpp_dep/fastmath.h";
+
+fn main() -> int {
+  print(fm_add(20, 22));
+  print(fm_mul(6, 7));
+  return 0;
+}

@@ -3,7 +3,8 @@
 ## 基本構文
 
 ```
-program    := fndef*
+program    := (fndef | importStmt)*
+importStmt := "import" STRING ";"
 fndef      := ["extern"] "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] block
 externDecl := "extern" "fn" IDENT "(" [param ("," param)*] ")" ["->" typ] ";"
 param      := IDENT ":" typ
@@ -16,7 +17,9 @@ ifStmt     := "if" "(" expr ")" block ["else" block]
 whileStmt  := "while" "(" expr ")" block
 returnStmt := "return" [expr] ";"
 exprStmt   := expr ";"
-expr       := comparison
+expr       := logicalOr
+logicalOr  := logicalAnd ("||" logicalAnd)*
+logicalAnd := comparison ("&&" comparison)*
 comparison := additive (("=="|"!="|"<"|"<="|">"|">=") additive)*
 additive   := multiplicative (("+"|"-") multiplicative)*
 multiplicative := unary (("*"|"/"|"%") unary)*
@@ -58,15 +61,27 @@ primary    := INT | FLOAT | BOOL | CHAR | IDENT | "(" expr ")"
 
 ## 外部 C 関数（隔離された C/C++ 依存）
 
-`extern fn` 宣言は外部 C ABI の関数を宣言する（本体なし）。宣言は
-`shrike import <header.h>` が C ヘッダーから生成するバインディング
-ファイル（`extern fn ...;` の列）を取り込むことで得られる。
+`import "header.h";` で C ヘッダーを取り込むと、コンパイラがヘッダーを
+隔離解析して `extern fn` バインディングを生成し、プログラムに自動で
+取り込む（`header.h` はソースファイルからの相対パス）。
+
+`extern fn` 宣言は外部 C ABI の関数を宣言する（本体なし）。
+`shrike import <header.h>` でバインディングファイルだけを生成することもできる。
 
 - C の `int` / `float` / `char` / `void` のみ対応（プロトタイプ段階）。
 - ポインタ / 参照 / 構造体 / `double` などは未対応で、ミスコンパイルせず
   診断エラーで失敗する。
 - ヘッダー解析結果は「コンパイラバージョン + ヘッダー内容」の SHA-256 を
   キーに `.shrike-cache/` へキャッシュされ、変更がなければ再解析を省略する。
+- コンパイル結果（IR）も「コンパイラバージョン + ソース + 取り込んだ
+  ヘッダーのハッシュ」をキーにキャッシュする（`.shrike-cache/cc-<hash>.ll`）。
+  `--time` でフェーズ別の所要時間を stderr に出力する。
+
+## 論理演算
+
+- `&&` / `||` は bool オペランドを要求し bool を返す。
+  Phase 1 では短絡評価せず両辺を評価する（副作用は print のみ）。
+- 優先順位: `!` > 算術 > 比較 > `&&` > `||`。
 
 ## 出力
 

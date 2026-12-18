@@ -1,0 +1,10 @@
+fn main() -> int {
+  let t = true;
+  let f = false;
+  print(t && !f);
+  print(f || t);
+  print(t && f);
+  let c = 'A';
+  print(c == 'A');
+  return 0;
+}

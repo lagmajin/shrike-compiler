@@ -7,7 +7,8 @@ Phase 1 として Lexer / Parser / AST / 型システム / セマンティック
 LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) で
 ネイティブ実行ファイルに変換できる状態を目指す。
 あわせて、外部 C/C++ 依存を隔離してキャッシュする最小プロトタイプ
-(`shrike import`) を実装している。
+(`import` 文 / `shrike import`) と、コンパイル結果のコンテンツアドレス
+キャッシュを実装している。
 
 ## 対応言語機能（Phase 1）
 
@@ -15,8 +16,9 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 - リテラル（整数 / 浮動小数点 / bool / char）
 - 変数（`let` による宣言と代入）
 - 関数（パラメータと戻り値型 `->`）、外部 C 関数の `extern fn` 宣言
+- `import "header.h";` による C ヘッダーの自動取り込み（バインディング生成）
 - 制御構文（`if` / `else` / `while` / `return`）
-- 式（算術演算子、比較演算子、単項 `-` / `!`、関数呼び出し、`print`）
+- 式（算術演算子、比較演算子、論理 `&&` / `||`、単項 `-` / `!`、関数呼び出し、`print`）
 - セマンティック解析（未定義変数、再定義、型不一致、引数不一致、return 型不一致）
 
 ## 非対応（Phase 1 の明示的な打ち切り）
@@ -27,8 +29,7 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 - モジュール / 名前空間
 - 例外処理
 - インクルード / マクロ
-- char リテラルの値（現在は 0 として扱う）
-- `&&` / `||` 短絡論理演算
+- 短絡評価（`&&` / `||` は両辺を評価）
 - 複数ファイルにまたがるコンパイル
 
 ## ビルド
@@ -49,39 +50,46 @@ zig cc build\sample.ll -o build\sample.exe
 build\sample.exe
 ```
 
-`-o` を省略すると生成した LLVM IR を標準出力に出す。
+オプション:
 
-## 外部 C/C++ 依存の隔離（プロトタイプ）
+- `-o <file>`: 出力先（省略時は IR を標準出力）
+- `--cache <dir>`: キャッシュディレクトリ（既定 `.shrike-cache`）
+- `--time`: フェーズ別の所要時間を stderr に出力
 
-C ヘッダーから Shrike の `extern fn` バインディングを生成し、解析結果を
-コンテンツアドレスでキャッシュする。
+## 外部 C/C++ 依存の隔離
 
-```
-zig-out\bin\shrike.exe import tests\cpp_dep\fastmath.h -o build\fastmath_bindings.sk --cache build\shrike-cache
-```
-
-1回目は `cpp-import: cache miss (<sha256>)`、同じヘッダーの2回目は
-`cpp-import: cache hit (<sha256>)` になり、再解析を省略する。
-ヘッダー内容が変われば SHA-256 が変わるため自動的に cache miss になる。
-
-呼び出し側の例:
+ソースに `import "cpp_dep/fastmath.h";` と書くと、コンパイラがヘッダーを
+隔離解析して `extern fn` バインディングを生成し、プログラムに取り込む。
 
 ```
-type build\fastmath_bindings.sk tests\use_foreign.sk > build\foreign_combined.sk
-zig-out\bin\shrike.exe build\foreign_combined.sk -o build\foreign.ll
-zig cc build\foreign.ll tests\cpp_dep\fastmath.c -o build\foreign.exe
-build\foreign.exe
+zig-out\bin\shrike.exe tests\use_foreign_import.sk -o build\fi.ll
+zig cc build\fi.ll tests\cpp_dep\fastmath.c -o build\fi.exe
+build\fi.exe
 ```
 
-（実行例では `fm_add(20,22)` と `fm_mul(6,7)` がそれぞれ `42` を出力する）
+（`fm_add(20,22)` と `fm_mul(6,7)` がそれぞれ `42` を出力する）
+
+バインディングだけを生成する場合:
+
+```
+zig-out\bin\shrike.exe import tests\cpp_dep\fastmath.h -o build\fastmath_bindings.sk
+```
+
+キャッシュ:
+
+- ヘッダー解析結果: `sha256("shrike-cppimport-v1" + ヘッダー内容)` → `.shrike-cache/<hash>.bind`
+  1回目 `cache miss`、2回目 `cache hit`、ヘッダー変更で自動的に `miss`
+- コンパイル結果 (IR): `sha256(コンパイラバージョン + ソース + 取り込みヘッダーのハッシュ)`
+  → `.shrike-cache/cc-<hash>.ll`
 
 ## テスト
 
 - `tests/sample.sk`: 関数・while・if/else・print → 実行結果 `42,0,1,2,1`
 - `tests/float.sk`: float 演算 → 実行結果 `3.750000,1,1`
+- `tests/ops.sk`: `&&` / `||` / char リテラル → 実行結果 `1,1,0,1`
 - `tests/bad_types.sk`: 型不一致・未定義変数を診断
-- `tests/cpp_dep/fastmath.h` + `tests/use_foreign.sk`: 外部 C 関数呼び出し
-  → 実行結果 `42,42`、import の cache miss → cache hit・ヘッダー変更で miss
+- `tests/cpp_dep/fastmath.h` + `tests/use_foreign_import.sk`: `import` 文経由の
+  外部 C 関数呼び出し → 実行結果 `42,42`、キャッシュ hit も確認済み
 
 ## ツールチェーンについて
 
