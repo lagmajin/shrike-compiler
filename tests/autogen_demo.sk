@@ -1,0 +1,11 @@
+import "bridge.h";
+
+fn main() -> int {
+  let b = AutoBox_create();
+  AutoBox_set(b, 7);
+  print(AutoBox_get(b));
+  print(AutoBox_add(b, 5));
+  AutoBox_destroy(b);
+  return 0;
+}
+

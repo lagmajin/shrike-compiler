@@ -346,6 +346,44 @@ if (-not $ccOk) {
   }
 }
 
+# Auto-generated C++ bridge (--bridge): generate bridge.h/.cpp from a C++ header, build, link, run
+$abGenDir = Join-Path $build "ab_autogen"
+$abLib = Join-Path $build "autogen_bridge.a"
+$abO = Join-Path $build "autogen_bridge.o"
+if (Test-Path $abGenDir) { Remove-Item -Recurse -Force $abGenDir }
+New-Item -ItemType Directory -Force -Path $abGenDir | Out-Null
+$abCache = Join-Path $build "autogen_cache"
+if (Test-Path $abCache) { Remove-Item -Recurse -Force $abCache }
+$abErr = (& $shrike import "tests\cpp_dep\autogen.h" --clang $zig --cpp --bridge $abGenDir --cache $abCache 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $abGenDir "bridge.h"))) {
+  Fail "auto-generated C++ bridge" "generation failed: $abErr"
+} else {
+  & $zig c++ -std=c++17 -fno-exceptions -fno-rtti -c (Join-Path $abGenDir "bridge.cpp") -I (Join-Path $root "tests\cpp_dep") -I $abGenDir -o $abO 2>$null | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    Fail "auto-generated C++ bridge" "bridge compile failed"
+  } else {
+    & $zig ar rcs $abLib $abO 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      Fail "auto-generated C++ bridge" "ar failed"
+    } else {
+      $abll = Join-Path $build "autogen_demo.ll"
+      $abexe = Join-Path $build "autogen_demo.exe"
+      & $shrike "tests\autogen_demo.sk" -o $abll --cache $clangCache --clang $zig -I $abGenDir 2>$null | Out-Null
+      if ($LASTEXITCODE -eq 0) {
+        & $zig cc $abll $abLib -o $abexe 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+          $actual = (@(& $abexe) -join "`n").Trim()
+          if ($actual -eq "7`n12") { Pass "auto-generated C++ bridge" } else { Fail "auto-generated C++ bridge" "actual=[$actual]" }
+        } else {
+          Fail "auto-generated C++ bridge" "link failed"
+        }
+      } else {
+        Fail "auto-generated C++ bridge" "compile failed"
+      }
+    }
+  }
+}
+
 # Unsupported C type must be diagnosed, not miscompiled
 $badErr = (& $shrike import "tests\cpp_dep\bad_union.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
 if ($LASTEXITCODE -ne 0 -and $badErr -match "union") {

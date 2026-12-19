@@ -6,9 +6,10 @@ const sema = @import("sema.zig");
 const codegen = @import("codegen.zig");
 const cppimport = @import("cppimport.zig");
 const clangimport = @import("clangimport.zig");
+const bridgegen = @import("bridgegen.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.29.0";
+const COMPILER_VERSION = "shrike-0.30.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {
@@ -16,7 +17,7 @@ fn printUsage() void {
   std.debug.print("  shrike <input.sk> [-o output.ll] [--cache dir] [--time] [--clang <clang-or-zig>] [-I dir]... [--cpp]\n", .{});
   std.debug.print("  shrike build <input.sk>... [-o out.exe] [--cache dir] [--clang <zig-or-clang>] [--cc <driver>]\n", .{});
   std.debug.print("               [-I dir]... [-L dir]... [-l lib]... [--shared] [--cpp]\n", .{});
-  std.debug.print("  shrike import <header.h> [-o bindings.sk] [--cache dir] [--clang <clang-or-zig>] [-I dir]... [--cpp]\n", .{});
+  std.debug.print("  shrike import <header.h> [-o bindings.sk] [--cache dir] [--clang <clang-or-zig>] [-I dir]... [--cpp] [--bridge <dir>]\n", .{});
   std.debug.print("  shrike serve   (persistent mode; reads 'compile <in> <out> [cache]' / 'quit')\n", .{});
 }
 
@@ -592,6 +593,7 @@ pub fn main() !void {
     var clang_path: ?[]const u8 = null;
     var include_dirs = std.ArrayList([]const u8).init(alloc);
     var cpp = false;
+    var bridge_dir: ?[]const u8 = null;
     var i: usize = 3;
     while (i < args.len) : (i += 1) {
       if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
@@ -605,6 +607,9 @@ pub fn main() !void {
         i += 1;
       } else if (std.mem.eql(u8, args[i], "--cpp")) {
         cpp = true;
+      } else if (std.mem.eql(u8, args[i], "--bridge") and i + 1 < args.len) {
+        bridge_dir = args[i + 1];
+        i += 1;
       } else if ((std.mem.eql(u8, args[i], "-I") or std.mem.eql(u8, args[i], "--include")) and i + 1 < args.len) {
         try include_dirs.append(args[i + 1]);
         i += 1;
@@ -625,6 +630,17 @@ pub fn main() !void {
         std.debug.print("error: clang-import: {s}\n", .{er});
       }
       if (res.errors.items.len > 0) std.process.exit(1);
+      if (cpp) {
+        if (bridge_dir) |bd| {
+          std.fs.cwd().makePath(bd) catch {};
+          const b = try bridgegen.generate(alloc, header_path, res.bindings);
+          const bh = try std.fmt.allocPrint(alloc, "{s}/bridge.h", .{bd});
+          const bc = try std.fmt.allocPrint(alloc, "{s}/bridge.cpp", .{bd});
+          if (std.fs.cwd().createFile(bh, .{})) |f| { f.writeAll(b.h) catch {}; f.close(); } else |_| {}
+          if (std.fs.cwd().createFile(bc, .{})) |f| { f.writeAll(b.cpp) catch {}; f.close(); } else |_| {}
+          std.debug.print("bridge: wrote {s}, {s}\n", .{ bh, bc });
+        }
+      }
       if (!writeOut(output_path, res.bindings)) std.process.exit(1);
       return;
     }
