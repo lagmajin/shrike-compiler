@@ -67,6 +67,8 @@ source.sk
   -> Parser.parseProgram() : std.ArrayList(Function) + imports[]
   -> import 解決 (main)    : 各 "import \"h\";" を cppimport でバインディング化し
                              トークン化・パースして extern 関数を funcs に追加
+                             ".sk" で終わる import は Shrike モジュールとして扱い、
+                             その関数シグネチャを extern 宣言として取り込む
   -> compile cache 確認    : sha256(compiler ver + source + import hashes)
        hit : キャッシュ済み IR を出力して終了
        miss: 次のフェーズへ

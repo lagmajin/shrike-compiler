@@ -1,0 +1,6 @@
+import "mod_lib.sk";
+
+fn main() -> int {
+  print(mod_add(20, 22));
+  return 0;
+}

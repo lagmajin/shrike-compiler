@@ -8,7 +8,7 @@ const cppimport = @import("cppimport.zig");
 const clangimport = @import("clangimport.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.25.0";
+const COMPILER_VERSION = "shrike-0.26.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {
@@ -20,9 +20,44 @@ fn printUsage() void {
   std.debug.print("  shrike serve   (persistent mode; reads 'compile <in> <out> [cache]' / 'quit')\n", .{});
 }
 
+fn collectModuleDeps(
+  alloc: std.mem.Allocator,
+  path: []const u8,
+  include_dirs: []const []const u8,
+  seen: *std.StringHashMap(void),
+  out: *std.ArrayList([]const u8),
+) !void {
+  const key = std.fs.cwd().realpathAlloc(alloc, path) catch path;
+  if (seen.contains(key)) return;
+  try seen.put(key, {});
+  try out.append(path);
+  const src = std.fs.cwd().readFileAlloc(alloc, path, 64 * 1024 * 1024) catch return;
+  const toks = lexer.tokenize(src, alloc) catch return;
+  var p = parser.Parser.init(toks, alloc);
+  _ = p.parseProgram() catch return;
+  const dir = std.fs.path.dirname(path) orelse ".";
+  for (p.imports.items) |imp| {
+    if (!std.mem.endsWith(u8, imp, ".sk")) continue;
+    const full = try std.fs.path.join(alloc, &.{ dir, imp });
+    var found: ?[]const u8 = null;
+    if (std.fs.cwd().readFileAlloc(alloc, full, 64 * 1024 * 1024)) |_| {
+      found = full;
+    } else |_| {
+      for (include_dirs) |d| {
+        const cand = try std.fs.path.join(alloc, &.{ d, imp });
+        if (std.fs.cwd().readFileAlloc(alloc, cand, 64 * 1024 * 1024)) |_| {
+          found = cand;
+          break;
+        } else |_| {}
+      }
+    }
+    if (found) |f| try collectModuleDeps(alloc, f, include_dirs, seen, out);
+  }
+}
+
 fn runBuild(
   alloc: std.mem.Allocator,
-  input_path: []const u8,
+  inputs: []const []const u8,
   output_path: ?[]const u8,
   cache_dir: []const u8,
   clang_path: ?[]const u8,
@@ -32,15 +67,26 @@ fn runBuild(
   libs: []const []const u8,
   shared: bool,
 ) !bool {
+  if (inputs.len == 0) return false;
+  var seen = std.StringHashMap(void).init(alloc);
+  var all_inputs = std.ArrayList([]const u8).init(alloc);
+  for (inputs) |inp| try collectModuleDeps(alloc, inp, include_dirs, &seen, &all_inputs);
+  const compile_inputs = all_inputs.items;
+  if (compile_inputs.len == 0) return false;
   std.fs.cwd().makePath(cache_dir) catch {};
-  const ir_path = try std.fmt.allocPrint(alloc, "{s}/build-{s}.ll", .{ cache_dir, baseName(input_path) });
-  if (!try compileOne(alloc, input_path, ir_path, cache_dir, false, clang_path, include_dirs, shared)) return false;
+  const allow_no_main = shared or compile_inputs.len > 1;
+  var ir_paths = std.ArrayList([]const u8).init(alloc);
+  for (compile_inputs) |inp| {
+    const ir_path = try std.fmt.allocPrint(alloc, "{s}/build-{s}.ll", .{ cache_dir, baseName(inp) });
+    try ir_paths.append(ir_path);
+    if (!try compileOne(alloc, inp, ir_path, cache_dir, false, clang_path, include_dirs, allow_no_main)) return false;
+  }
 
   var out_path: []const u8 = undefined;
   if (output_path) |op| {
     out_path = op;
   } else {
-    const bn = baseName(input_path);
+    const bn = baseName(compile_inputs[0]);
     const stem = if (std.mem.lastIndexOfScalar(u8, bn, '.')) |dot| bn[0..dot] else bn;
     const ext = if (shared) ".dll" else ".exe";
     out_path = try std.fmt.allocPrint(alloc, "{s}/{s}{s}", .{ cache_dir, stem, ext });
@@ -55,7 +101,7 @@ fn runBuild(
   var argv = std.ArrayList([]const u8).init(alloc);
   try argv.append(driver);
   if (containsIgnoreCase(baseName(driver), "zig")) try argv.append("cc");
-  try argv.append(ir_path);
+  for (ir_paths.items) |irp| try argv.append(irp);
   if (shared) try argv.append("-shared");
   for (lib_dirs) |d| {
     try argv.append("-L");
@@ -176,6 +222,55 @@ fn compileOne(
   var import_hashes = std.ArrayList([]const u8).init(alloc);
   const src_dir = std.fs.path.dirname(input_path) orelse ".";
   for (p.imports.items) |imp| {
+    // Shrike module import: "foo.sk" surfaces its declarations as extern bindings.
+    if (std.mem.endsWith(u8, imp, ".sk")) {
+      var full = try std.fs.path.join(alloc, &.{ src_dir, imp });
+      var mod_opt: ?[]const u8 = std.fs.cwd().readFileAlloc(alloc, full, 64 * 1024 * 1024) catch null;
+      if (mod_opt == null) {
+        for (include_dirs) |dir| {
+          const cand = try std.fs.path.join(alloc, &.{ dir, imp });
+          if (std.fs.cwd().readFileAlloc(alloc, cand, 64 * 1024 * 1024)) |data| {
+            full = cand;
+            mod_opt = data;
+            break;
+          } else |_| {}
+        }
+      }
+      const mod_src = mod_opt orelse {
+        std.debug.print("error: module '{s}' not found (searched source dir and -I dirs)\n", .{imp});
+        return false;
+      };
+      const mtoks = try lexer.tokenize(mod_src, alloc);
+      var mp = parser.Parser.init(mtoks, alloc);
+      const mfuncs = try mp.parseProgram();
+      for (mp.errors.items) |er| {
+        std.debug.print("error: module '{s}': {s}\n", .{ imp, er });
+        had_error = true;
+      }
+      if (had_error) return false;
+      for (mfuncs.items) |mf| {
+        if (mf.is_extern) {
+          try funcs.append(mf);
+        } else {
+          var params = std.ArrayList(ast.Param).init(alloc);
+          for (mf.params.items) |pp| try params.append(pp);
+          try funcs.append(.{
+            .name = mf.name,
+            .params = params,
+            .body = std.ArrayList(*ast.Stmt).init(alloc),
+            .retTy = mf.retTy,
+            .is_extern = true,
+            .is_export = false,
+          });
+        }
+      }
+      for (mp.structs.items) |sd| try p.structs.append(sd);
+      for (mp.enums.items) |ed| try p.enums.append(ed);
+      const mh = try cacheKey(alloc, &.{ "shrike-module-v1", mod_src });
+      try import_hashes.append(mh);
+      std.debug.print("shrike-module: {s} -> {s}\n", .{ imp, mh });
+      continue;
+    }
     var full = try std.fs.path.join(alloc, &.{ src_dir, imp });
     var header_opt: ?[]const u8 = std.fs.cwd().readFileAlloc(alloc, full, 64 * 1024 * 1024) catch null;
     if (header_opt == null) {
@@ -424,7 +519,7 @@ pub fn main() !void {
       printUsage();
       return;
     }
-    const input_path = args[2];
+    var inputs = std.ArrayList([]const u8).init(alloc);
     var output_path: ?[]const u8 = null;
     var cache_dir: []const u8 = DEFAULT_CACHE_DIR;
     var clang_path: ?[]const u8 = null;
@@ -433,7 +528,7 @@ pub fn main() !void {
     var lib_dirs = std.ArrayList([]const u8).init(alloc);
     var libs = std.ArrayList([]const u8).init(alloc);
     var shared = false;
-    var i: usize = 3;
+    var i: usize = 2;
     while (i < args.len) : (i += 1) {
       if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
         output_path = args[i + 1];
@@ -458,9 +553,18 @@ pub fn main() !void {
       } else if ((std.mem.eql(u8, args[i], "-l") or std.mem.eql(u8, args[i], "--lib")) and i + 1 < args.len) {
         try libs.append(args[i + 1]);
         i += 1;
+      } else if (args[i].len > 0 and args[i][0] != '-') {
+        try inputs.append(args[i]);
+      } else {
+        std.debug.print("error: unknown option '{s}'\n", .{args[i]});
+        std.process.exit(1);
       }
     }
-    const ok = try runBuild(alloc, input_path, output_path, cache_dir, clang_path, cc_path, include_dirs.items, lib_dirs.items, libs.items, shared);
+    if (inputs.items.len == 0) {
+      printUsage();
+      return;
+    }
+    const ok = try runBuild(alloc, inputs.items, output_path, cache_dir, clang_path, cc_path, include_dirs.items, lib_dirs.items, libs.items, shared);
     if (!ok) std.process.exit(1);
     return;
   }

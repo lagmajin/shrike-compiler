@@ -254,7 +254,31 @@ if ($LASTEXITCODE -eq 0) {
     Fail "C callback function pointer" "link failed"
   }
 } else {
-  Fail "C callback function pointer" "compile failed"
+  Fail "foreign short link/run" "compile failed"
+}
+
+# Multi-module build: compile several .sk files into one exe
+$mmExe = Join-Path $build "multimod.exe"
+$mmCache = Join-Path $build "mmcache"
+if (Test-Path $mmCache) { Remove-Item -Recurse -Force $mmCache }
+$mmErr = (& $shrike build "tests\multimod_lib.sk" "tests\multimod_app.sk" -o $mmExe --clang $zig --cache $mmCache 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $mmExe)) {
+  Fail "multi-module build" "build failed: $mmErr"
+} else {
+  $actual = (@(& $mmExe) -join "`n").Trim()
+  if ($actual -eq "42") { Pass "multi-module build" } else { Fail "multi-module build" "actual=[$actual]" }
+}
+
+# Shrike module import: import "lib.sk" surfaces extern bindings and auto-includes the module
+$modExe = Join-Path $build "mod_import.exe"
+$modCache = Join-Path $build "modimportcache"
+if (Test-Path $modCache) { Remove-Item -Recurse -Force $modCache }
+$modErr = (& $shrike build "tests\mod_main.sk" -o $modExe --clang $zig --cache $modCache 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $modExe)) {
+  Fail "shrike module import" "build failed: $modErr"
+} else {
+  $actual = (@(& $modExe) -join "`n").Trim()
+  if ($actual -eq "42") { Pass "shrike module import" } else { Fail "shrike module import" "actual=[$actual]" }
 }
 
 # Unsupported C type must be diagnosed, not miscompiled

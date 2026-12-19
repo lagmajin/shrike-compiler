@@ -152,6 +152,10 @@ JSON AST を使って解析する（不透明ハンドル `typedef struct X_T* X
 C++ API のみのライブラリは C++ 側の薄い `extern "C"` ブリッジ（C ヘッダー +
 静的ライブラリ）を介して利用し、Shrike はその C ヘッダーだけを `import` する。
 
+Shrike モジュール: `import "lib.sk";` で別の `.sk` モジュールの関数シグネチャを
+`extern` 宣言として取り込む。`shrike build` は依存 `.sk` を自動収集して
+コンパイル・リンクする（ライブラリ/モジュール分割の基礎）。
+
 共有ライブラリ: 定義側の関数に `export fn` と付けると Windows では `dllexport`
 として出力される。`shrike build <lib.sk> --shared -o <name>.dll` は `main` の
 無い入力でも DLL としてリンクする。利用側は `extern fn` でシグネチャを宣言し、

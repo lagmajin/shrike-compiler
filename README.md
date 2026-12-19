@@ -29,6 +29,9 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
   構造体の配列フィールド（`s.v[i]`）
 - `import "header.h";` による C ヘッダーの自動取り込み（バインディング生成、ポインタ引数/戻り値、
   `struct` 定義、`enum` 定義、`typedef`（基本型・ポインタ・構造体別名）、配列フィールド/配列引数対応）
+- `import "lib.sk";` による Shrike モジュール取り込み: 依存モジュールの関数シグネチャを
+  `extern` 宣言として取り込み、`shrike build` は依存 `.sk` を自動収集してコンパイル・リンクする
+  （ライブラリ/モジュール分割の基礎）
 - Clang 連携 Importer（`--clang <zig-or-clang>`）: Clang の JSON AST から
   `struct` / `enum` / `typedef` / 関数宣言を抽出（不透明ハンドル `typedef struct X* H;` 対応）。
   関数ポインタは opaque な `*void` コールバックとして扱い、Shrike 側は `&fn` で関数アドレスを
@@ -253,7 +256,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1
 実行・リンク・出力比較（27プログラム）、診断（7件）、関数単位差分コンパイル（4ケース）、
 C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依存無効化・stdint 到達性）、
 `shrike build` による vcpkg 風 C API ライブラリ・C++ ブリッジ・共有 DLL のビルド/実行、
-常駐モードまでを自動で検証する（計 56 チェック）。
+常駐モードまでを自動で検証する（計 58 チェック）。
 
 個別テスト:
 
@@ -285,6 +288,10 @@ C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依�
   → 実行結果 `42,42.000000,42.000000,3,4294967295,100,7,2`
 - `tests/struct_cast.sk`: `(*Point)p` のようにポインタキャスト先に構造体名を書ける
   → 実行結果 `1`
+- `tests/multimod_lib.sk` + `tests/multimod_app.sk`: 複数 `.sk` を `shrike build` で
+  まとめてコンパイル・リンク → 実行結果 `42`
+- `tests/mod_lib.sk` + `tests/mod_main.sk`: `import "mod_lib.sk"` でシグネチャを取り込み、
+  `shrike build` が依存モジュールを自動収集 → 実行結果 `42`
 - `tests/shorts.sk`: `short`/`ushort`（i16）の演算・print・符号反転キャストと wrap
   → 実行結果 `7,60000,-5536,60000,-5,65531`
 - `tests/foreign_short.sk`: C ヘッダーの `short`/`unsigned short` フィールド・引数・戻り値を
