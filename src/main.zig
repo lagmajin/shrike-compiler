@@ -9,7 +9,7 @@ const clangimport = @import("clangimport.zig");
 const bridgegen = @import("bridgegen.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.37.0";
+const COMPILER_VERSION = "shrike-0.41.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {
@@ -81,7 +81,7 @@ fn runBuild(
   for (compile_inputs) |inp| {
     const ir_path = try std.fmt.allocPrint(alloc, "{s}/build-{s}.ll", .{ cache_dir, baseName(inp) });
     try ir_paths.append(ir_path);
-    if (!try compileOne(alloc, inp, ir_path, cache_dir, false, clang_path, include_dirs, allow_no_main, cpp or isCppHeader(inp))) return false;
+    if (!try compileOne(alloc, inp, ir_path, cache_dir, false, clang_path, include_dirs, allow_no_main, cpp or isCppHeader(inp), false)) return false;
   }
 
   var out_path: []const u8 = undefined;
@@ -278,6 +278,7 @@ fn compileOne(
   include_dirs: []const []const u8,
   allow_no_main: bool,
   cpp: bool,
+  debug: bool,
 ) !bool {
   var clock: ?std.time.Timer = if (show_time) (std.time.Timer.start() catch null) else null;
   var t_lex: u64 = 0;
@@ -461,7 +462,7 @@ fn compileOne(
       fn_hits += 1;
     } else |_| {
       const pfx = fkey[0..12];
-      const text = try codegen.compileFunction(alloc, f, &checked, idx, pfx);
+      const text = try codegen.compileFunction(alloc, f, &checked, idx, pfx, debug);
       if (std.fs.cwd().createFile(fn_path, .{})) |cf| {
         cf.writeAll(text) catch {};
         cf.close();
@@ -525,7 +526,7 @@ fn runServe() !void {
     };
     const out_path = it.next();
     const cache_dir = it.next() orelse DEFAULT_CACHE_DIR;
-    const ok = compileOne(alloc, in_path, out_path, cache_dir, false, null, &.{}, false, false) catch false;
+    const ok = compileOne(alloc, in_path, out_path, cache_dir, false, null, &.{}, false, false, false) catch false;
     if (ok) {
       try stdout.writeAll("ok\n");
     } else {
@@ -726,6 +727,7 @@ pub fn main() !void {
   var clang_path: ?[]const u8 = null;
   var include_dirs = std.ArrayList([]const u8).init(alloc);
   var cpp = false;
+  var debug = false;
   var i: usize = 2;
   while (i < args.len) : (i += 1) {
     if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
@@ -742,11 +744,13 @@ pub fn main() !void {
       i += 1;
     } else if (std.mem.eql(u8, args[i], "--cpp")) {
       cpp = true;
+    } else if (std.mem.eql(u8, args[i], "--debug")) {
+      debug = true;
     } else if (std.mem.eql(u8, args[i], "--time")) {
       show_time = true;
     }
   }
 
-  const ok = try compileOne(alloc, input_path, output_path, cache_dir, show_time, clang_path, include_dirs.items, false, cpp);
+  const ok = try compileOne(alloc, input_path, output_path, cache_dir, show_time, clang_path, include_dirs.items, false, cpp, debug);
   if (!ok) std.process.exit(1);
 }

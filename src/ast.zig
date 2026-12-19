@@ -97,6 +97,8 @@ pub const Op = enum { add, sub, mul, div, mod, eq, ne, lt, le, gt, ge, neg, not,
 
 pub const ExprKind = enum { int_lit, float_lit, double_lit, bool_lit, char_lit, string_lit, null_lit, ident, unary, binary, call, struct_lit, field_access, array_lit, index, cast };
 
+pub const Loc = struct { line: u32 = 0, col: u32 = 0 };
+
 pub const Expr = struct {
   kind: ExprKind,
   text: []const u8 = "",
@@ -110,6 +112,7 @@ pub const Expr = struct {
   fval: f64 = 0,
   bval: bool = false,
   enum_value: ?i64 = null,
+  loc: Loc = .{},
   cast_ty: ?Ty = null,
   resolved_ty: ?Ty = null,
 };
@@ -119,14 +122,15 @@ pub const StmtKind = enum { let, assign, if_, while_, for_, return_, expr_stmt, 
 pub const Stmt = struct {
   kind: StmtKind,
   name: []const u8 = "",
-  value: ?*Expr = null,
-  cond: ?*Expr = null,
-  target: ?*Expr = null,
   ty: ?Ty = null,
+  value: ?*Expr = null,
+  target: ?*Expr = null,
+  cond: ?*Expr = null,
   then: std.ArrayList(*Stmt) = undefined,
   else_body: ?std.ArrayList(*Stmt) = null,
   init_stmt: ?*Stmt = null,
   step_stmt: ?*Stmt = null,
+  loc: Loc = .{},
 };
 
 pub const Param = struct { name: []const u8, ty: Ty };
@@ -158,4 +162,5 @@ pub const Function = struct {
   retTy: Ty,
   is_extern: bool = false,
   is_export: bool = false,
+  loc: Loc = .{},
 };

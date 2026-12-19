@@ -65,6 +65,7 @@ const Gen = struct {
   label: usize = 0,
   fmt: usize = 0,
   str_id: usize = 0,
+  dbg_id: usize = 0,
   scopes: std.ArrayList(std.StringHashMap(VarInfo)),
   let_regs: std.AutoHashMap(usize, []const u8),
   let_n: usize = 0,
@@ -76,6 +77,7 @@ const Gen = struct {
   loops: std.ArrayList(LoopCtx),
   terminated: bool = false,
   prefix: []const u8 = "",
+  debug: bool = false,
 
   fn init(
     alloc: std.mem.Allocator,
@@ -1043,7 +1045,11 @@ const Gen = struct {
 
     const ret_s = try self.llTy(f.retTy);
     if (f.is_export) {
-      try self.emit("define dllexport {s} @{s}(", .{ ret_s, f.name });
+      if (self.debug) {
+        try self.emit("define dllexport {s} @{s}(", .{ ret_s, f.name });
+      } else {
+        try self.emit("define dllexport {s} @{s}(", .{ ret_s, f.name });
+      }
     } else {
       try self.emit("define {s} @{s}(", .{ ret_s, f.name });
     }
@@ -1052,9 +1058,15 @@ const Gen = struct {
       const pt = try self.llTy(p.ty);
       try self.emit("{s} %p_{s}", .{ pt, p.name });
     }
-    try self.emit(") {{\n", .{});
+     if (self.debug) {
+       try self.emit(") !dbg !0 {{\n", .{});
+     } else {
+       try self.emit(") {{\n", .{});
+     }
     try self.emit("entry:\n", .{});
-
+    if (self.debug) {
+      // debug info placeholder
+    }
     try self.pushScope();
     for (f.params.items) |p| {
       const reg = try std.fmt.allocPrint(self.alloc, "%v_{s}", .{p.name});
@@ -1096,7 +1108,16 @@ const Gen = struct {
         try self.emit("  ret i32 0\n", .{});
       }
     }
-    try self.emit("}}\n", .{});
+     try self.emit("}}\n", .{});
+     if (self.debug) {
+       const line = if (f.loc.line > 0) f.loc.line else 1;
+       try self.emit("\n; debug info\n", .{});
+       try self.emit("!llvm.dbg.cu = !{{!2}}\n", .{});
+       try self.emit("!1 = !DIFile(filename: \"source.sk\", directory: \".\")\n", .{});
+       try self.emit("!2 = distinct !DICompileUnit(language: DW_LANG_C99, file: !1, producer: \"shrike\", isOptimized: false, emissionKind: FullDebug)\n", .{});
+       try self.emit("!0 = distinct !DISubprogram(name: \"{s}\", linkageName: \"{s}\", scope: !1, file: !1, line: {d}, type: !3, isLocal: false, isDefinition: true, scopeLine: {d}, flags: DIFlagPrototyped, isOptimized: false)\n", .{ f.name, f.name, line, line });
+       try self.emit("!3 = !DISubroutineType(types: !{{}})\n", .{});
+     }
     return self.body.toOwnedSlice();
   }
 };
@@ -1114,9 +1135,11 @@ pub fn compileFunction(
   checked: *const sema.Checked,
   idx: usize,
   prefix: []const u8,
+  debug: bool,
 ) anyerror![]const u8 {
   var g = Gen.init(alloc, &checked.sigs, &checked.structs, &checked.consts);
   g.prefix = prefix;
+  g.debug = debug;
   const body = try g.emitFunction(f, &checked.fnVars.items[idx]);
   var out = std.ArrayList(u8).init(alloc);
   try out.appendSlice(body);

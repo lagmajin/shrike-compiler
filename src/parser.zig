@@ -138,6 +138,7 @@ pub const Parser = struct {
   }
 
   fn parseFn(self: *Parser, funcs: *std.ArrayList(ast.Function)) ParseErr!void {
+    const fn_loc = ast.Loc{ .line = self.peek().line, .col = self.peek().col };
     var is_extern = false;
     var is_export = false;
     while (true) {
@@ -205,7 +206,7 @@ pub const Parser = struct {
       return;
     }
     const body = try self.parseBlock();
-    try funcs.append(.{ .name = name, .params = params, .body = body, .retTy = retTy, .is_extern = is_extern, .is_export = is_export });
+    try funcs.append(.{ .name = name, .params = params, .body = body, .retTy = retTy, .is_extern = is_extern, .is_export = is_export, .loc = fn_loc });
   }
 
   fn parseStruct(self: *Parser) ParseErr!void {
