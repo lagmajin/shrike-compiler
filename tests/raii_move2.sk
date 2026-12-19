@@ -1,0 +1,18 @@
+struct Res { id: int; }
+
+extern fn puts(s: *char) -> int;
+
+fn drop_Res(r: *Res) {
+  puts("dropped");
+}
+
+fn consume(r: Res) -> int {
+  return 0;
+}
+
+fn main() -> int {
+  let r = Res { id: 1 };
+  let x = consume(r);
+  print(x);
+  return 0;
+}

@@ -296,23 +296,15 @@ const Gen = struct {
     switch (e.kind) {
       .ident => { _ = self.moved.put(e.text, {}) catch {}; },
       .unary => {
-        if (e.op != .addr) {
-          if (e.operand) |o| self.collectMovedExpr(o);
-        }
+        // &x does not move x; other unary ops produce new values.
       },
       .binary => {},
       .call => {
         for (e.args.items) |a| self.collectMovedExpr(a);
       },
-      .field_access => {
-        if (e.operand) |o| self.collectMovedExpr(o);
-      },
-      .index => {
-        if (e.operand) |o| self.collectMovedExpr(o);
-      },
-      .cast => {
-        if (e.operand) |o| self.collectMovedExpr(o);
-      },
+      .field_access => {},
+      .index => {},
+      .cast => {},
       .struct_lit => {
         for (e.args.items) |a| self.collectMovedExpr(a);
       },
@@ -1060,12 +1052,18 @@ const Gen = struct {
       try self.emit("  {s} = alloca {s}\n", .{ reg, pt });
       try self.emit("  store {s} %p_{s}, ptr {s}\n", .{ pt, p.name, reg });
       try self.defineVar(p.name, .{ .reg = reg, .ty = p.ty });
+      if (self.isDroppable(p.ty) and self.drop_scopes.items.len > 0) {
+        const top = &self.drop_scopes.items[self.drop_scopes.items.len - 1];
+        try top.append(.{ .name = p.name, .reg = reg, .ty = p.ty });
+      }
     }
 
     for (f.body.items) |st| self.collectMovedStmt(st);
 
     try self.collectLets(f.body.items, fnVars);
     try self.emitStmtList(f.body.items);
+
+    if (!self.terminated) try self.emitScopeDrops();
 
     if (!self.terminated) {
       if (f.retTy.kind == .Void and f.retTy.ptr_depth == 0) {
