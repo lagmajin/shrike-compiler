@@ -9,12 +9,12 @@ const clangimport = @import("clangimport.zig");
 const bridgegen = @import("bridgegen.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.41.0";
+const COMPILER_VERSION = "shrike-0.42.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {
   std.debug.print("usage:\n", .{});
-  std.debug.print("  shrike <input.sk> [-o output.ll] [--cache dir] [--time] [--clang <clang-or-zig>] [-I dir]... [--cpp] [--debug]\n", .{});
+  std.debug.print("  shrike <input.sk> [-o output.ll] [--cache dir] [--time] [--clang <clang-or-zig>] [-I dir]... [--cpp] [--debug] [--stats]\n", .{});
   std.debug.print("  shrike build <input.sk>... [-o out.exe] [--cache dir] [--clang <zig-or-clang>] [--cc <driver>]\n", .{});
   std.debug.print("               [-I dir]... [-L dir]... [-l lib]... [--shared] [--cpp]\n", .{});
   std.debug.print("  shrike import <header.h> [-o bindings.sk] [--cache dir] [--clang <clang-or-zig>] [-I dir]... [--cpp] [--bridge <dir>]\n", .{});
@@ -81,7 +81,7 @@ fn runBuild(
   for (compile_inputs) |inp| {
     const ir_path = try std.fmt.allocPrint(alloc, "{s}/build-{s}.ll", .{ cache_dir, baseName(inp) });
     try ir_paths.append(ir_path);
-    if (!try compileOne(alloc, inp, ir_path, cache_dir, false, clang_path, include_dirs, allow_no_main, cpp or isCppHeader(inp), false)) return false;
+    if (!try compileOne(alloc, inp, ir_path, cache_dir, false, clang_path, include_dirs, allow_no_main, cpp or isCppHeader(inp), false, false)) return false;
   }
 
   var out_path: []const u8 = undefined;
@@ -279,6 +279,7 @@ fn compileOne(
   allow_no_main: bool,
   cpp: bool,
   debug: bool,
+  stats: bool,
 ) !bool {
   var clock: ?std.time.Timer = if (show_time) (std.time.Timer.start() catch null) else null;
   var t_lex: u64 = 0;
@@ -480,6 +481,7 @@ fn compileOne(
   const ir = try ir_buf.toOwnedSlice();
   t_codegen = clockNow(&clock) - ck;
   std.debug.print("fn-cache: {d} hit, {d} miss\n", .{ fn_hits, fn_misses });
+  if (stats) std.debug.print("stats: fn-cache hits={d} misses={d}\n", .{ fn_hits, fn_misses });
 
   ck = clockNow(&clock);
   if (std.fs.cwd().createFile(cc_path, .{})) |f| {
@@ -526,7 +528,7 @@ fn runServe() !void {
     };
     const out_path = it.next();
     const cache_dir = it.next() orelse DEFAULT_CACHE_DIR;
-    const ok = compileOne(alloc, in_path, out_path, cache_dir, false, null, &.{}, false, false, false) catch false;
+    const ok = compileOne(alloc, in_path, out_path, cache_dir, false, null, &.{}, false, false, false, false) catch false;
     if (ok) {
       try stdout.writeAll("ok\n");
     } else {
@@ -728,6 +730,7 @@ pub fn main() !void {
   var include_dirs = std.ArrayList([]const u8).init(alloc);
   var cpp = false;
   var debug = false;
+  var stats = false;
   var i: usize = 2;
   while (i < args.len) : (i += 1) {
     if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
@@ -746,11 +749,13 @@ pub fn main() !void {
       cpp = true;
     } else if (std.mem.eql(u8, args[i], "--debug")) {
       debug = true;
+    } else if (std.mem.eql(u8, args[i], "--stats")) {
+      stats = true;
     } else if (std.mem.eql(u8, args[i], "--time")) {
       show_time = true;
     }
   }
 
-  const ok = try compileOne(alloc, input_path, output_path, cache_dir, show_time, clang_path, include_dirs.items, false, cpp, debug);
+  const ok = try compileOne(alloc, input_path, output_path, cache_dir, show_time, clang_path, include_dirs.items, false, cpp, debug, stats);
   if (!ok) std.process.exit(1);
 }
