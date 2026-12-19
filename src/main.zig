@@ -9,7 +9,7 @@ const clangimport = @import("clangimport.zig");
 const bridgegen = @import("bridgegen.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.43.0";
+const COMPILER_VERSION = "shrike-0.44.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {

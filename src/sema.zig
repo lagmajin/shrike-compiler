@@ -40,6 +40,10 @@ pub fn typesAssignable(dst: ast.Ty, src: ast.Ty) bool {
   if (dst.eql(src)) return true;
   if (src.kind == .NullPtr and ast.isPtr(dst)) return true;
   if (dst.kind == .NullPtr and src.kind == .NullPtr) return true;
+  // C-style implicit conversion: any object pointer converts to void*
+  // (e.g. passing a typed pointer to free/memset/memcpy/strcpy).
+  if (dst.kind == .Void and dst.ptr_depth > 0 and
+    src.ptr_depth > 0 and src.kind != .Void) return true;
   return false;
 }
 

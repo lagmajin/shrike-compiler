@@ -42,7 +42,7 @@ fn sum_list(head: *Node) -> int {
 // 呼び出し側の head は更新されないため、main 側で head = head.next を進めてから呼ぶ。
 fn free_node(n: *Node) -> int {
   let v: int = n.value;
-  free((*void)n);
+  free(n);
   return v;
 }
 
@@ -52,7 +52,7 @@ fn free_list(head: *Node) -> int {
   let cur: *Node = head;
   while (cur != null) {
     let nxt: *Node = cur.next;
-    free((*void)cur);
+    free(cur);
     cur = nxt;
     freed = freed + 1;
   }
