@@ -257,7 +257,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1
 実行・リンク・出力比較（27プログラム）、診断（7件）、関数単位差分コンパイル（4ケース）、
 C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依存無効化・stdint 到達性）、
 `shrike build` による vcpkg 風 C API ライブラリ・C++ ブリッジ・共有 DLL のビルド/実行、
-常駐モードまでを自動で検証する（計 59 チェック）。
+常駐モードまでを自動で検証する（計 60 チェック）。
 
 個別テスト:
 
@@ -328,6 +328,9 @@ C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依�
   `shrike build` して実行 → 実行結果 `4000000001,7.250000`
 - `tests/foreign_cpp_bridge.sk` + `tests/cpp_bridge/`: C++ クラスを `extern "C"` ブリッジで
   包んだ静的ライブラリをリンクして実行 → 実行結果 `15,22,22`
+- `tests/nicemath_demo.sk` + `tests/cpp_dep/nm_bridge.{h,cpp}` + nicemath.h: 実在の
+  C++ ライブラリ（nicemath、header-only、テンプレート）を `extern "C"` ブリッジで隔離し
+  Shrike から呼び出し → 実行結果 `0.000000,5.000000,0.000000,0.000000,1.000000,1.000000,1.000000`
 - `tests/shlib/shlib.sk` + `tests/shlib_user.sk`: `export fn` を `--shared` で DLL にし、
   `extern fn` 側から `-l shlib` でリンク・実行 → 実行結果 `42,42`
 - `tests/cpp_dep/fastmath.h` + `tests/use_foreign_import.sk`: `import` 文経由の

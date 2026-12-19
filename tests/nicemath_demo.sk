@@ -1,0 +1,21 @@
+import "cpp_dep/nm_bridge.h";
+
+fn main() -> int {
+  print(nm_dot3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0));
+  print(nm_length3(3.0, 4.0, 0.0));
+  let cx: float = 0.0;
+  let cy: float = 0.0;
+  let cz: float = 0.0;
+  nm_cross3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, &cx, &cy, &cz);
+  print(cx);
+  print(cy);
+  print(cz);
+  print(nm_det4_identity());
+
+  let m: [16]float = [1.0, 0.0, 0.0, 0.0,
+                      0.0, 1.0, 0.0, 0.0,
+                      0.0, 0.0, 1.0, 0.0,
+                      0.0, 0.0, 0.0, 1.0];
+  print(nm_det4(&m[0]));
+  return 0;
+}

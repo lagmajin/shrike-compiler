@@ -282,6 +282,35 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $modExe)) {
   if ($actual -eq "42") { Pass "shrike module import" } else { Fail "shrike module import" "actual=[$actual]" }
 }
 
+# Real third-party C++ library (nicemath, header-only, templates) behind an extern "C" bridge
+$nmLib = Join-Path $build "nm_lib.a"
+$nmBridgeO = Join-Path $build "nm_bridge.o"
+& $zig c++ -std=c++17 -fno-exceptions -fno-rtti -c (Join-Path $root "tests\cpp_dep\nm_bridge.cpp") -I (Join-Path $root "tests\cpp_dep") -o $nmBridgeO 2>$null | Out-Null
+$nmOk = $LASTEXITCODE -eq 0
+if ($nmOk) {
+  & $zig ar rcs $nmLib $nmBridgeO 2>$null | Out-Null
+  $nmOk = $LASTEXITCODE -eq 0
+}
+if (-not $nmOk) {
+  Fail "nicemath C++ bridge" "bridge build failed"
+} else {
+  $nmll = Join-Path $build "nicemath_demo.ll"
+  $nmexe = Join-Path $build "nicemath_demo.exe"
+  & $shrike "tests\nicemath_demo.sk" -o $nmll --cache $clangCache --clang $zig 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    & $zig cc $nmll $nmLib -o $nmexe 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+      $actual = (@(& $nmexe) -join "`n").Trim()
+      $expected = "0.000000`n5.000000`n0.000000`n0.000000`n1.000000`n1.000000`n1.000000"
+      if ($actual -eq $expected) { Pass "nicemath C++ bridge" } else { Fail "nicemath C++ bridge" "actual=[$actual]" }
+    } else {
+      Fail "nicemath C++ bridge" "link failed"
+    }
+  } else {
+    Fail "nicemath C++ bridge" "compile failed"
+  }
+}
+
 # Unsupported C type must be diagnosed, not miscompiled
 $badErr = (& $shrike import "tests\cpp_dep\bad_union.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
 if ($LASTEXITCODE -ne 0 -and $badErr -match "union") {
