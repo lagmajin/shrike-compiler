@@ -42,7 +42,6 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 
 ## 非対応（Phase 1 の明示的な打ち切り）
 
-- 構造体型をキャスト先に書くこと（`(Point*)p` 等。プリミティブ/ポインタ型のキャストのみ）
 - 多次元配列、配列へのポインタ（`*[4]int`）、配列の値渡し/戻り値（要素ポインタは可）
 - 参照 / RAII
 - C ヘッダーの未対応構文（`union`・可変長引数など）
@@ -251,10 +250,10 @@ zig-out\bin\shrike.exe tests\foreign_handle.sk -o build\fh.ll --clang W:\Compile
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1
 ```
 
-実行・リンク・出力比較（26プログラム）、診断（7件）、関数単位差分コンパイル（4ケース）、
+実行・リンク・出力比較（27プログラム）、診断（7件）、関数単位差分コンパイル（4ケース）、
 C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依存無効化・stdint 到達性）、
 `shrike build` による vcpkg 風 C API ライブラリ・C++ ブリッジ・共有 DLL のビルド/実行、
-常駐モードまでを自動で検証する（計 55 チェック）。
+常駐モードまでを自動で検証する（計 56 チェック）。
 
 個別テスト:
 
@@ -284,6 +283,8 @@ C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依�
   → 実行結果 `hello,1,11,1,0`
 - `tests/casts.sk`: 明示的キャスト（int↔uint↔double↔float、`(uint)(-1)`、`(*void)` 経由のポインタ往復）
   → 実行結果 `42,42.000000,42.000000,3,4294967295,100,7,2`
+- `tests/struct_cast.sk`: `(*Point)p` のようにポインタキャスト先に構造体名を書ける
+  → 実行結果 `1`
 - `tests/shorts.sk`: `short`/`ushort`（i16）の演算・print・符号反転キャストと wrap
   → 実行結果 `7,60000,-5536,60000,-5,65531`
 - `tests/foreign_short.sk`: C ヘッダーの `short`/`unsigned short` フィールド・引数・戻り値を

@@ -62,6 +62,7 @@ Invoke-ProgramTest "multilevel" "tests\multilevel.sk" "42`n43"
 Invoke-ProgramTest "strings" "tests\strings.sk" "hello`n1`n11`n1`n0" $fastmathC
 Invoke-ProgramTest "unsigned" "tests\unsigned.sk" "4000000000`n4000000001`n1`n2000000000`n5`n4`n4`n16`n2`n4294967291`n9000000000`n1099511627776`n-5"
 Invoke-ProgramTest "casts" "tests\casts.sk" "42`n42.000000`n42.000000`n3`n4294967295`n100`n7`n2"
+Invoke-ProgramTest "struct_cast" "tests\struct_cast.sk" "1"
 Invoke-ProgramTest "shorts" "tests\shorts.sk" "7`n60000`n-5536`n60000`n-5`n65531"
 Invoke-ProgramTest "ops" "tests\ops.sk" "1`n1`n0`n1"
 Invoke-ProgramTest "short_circuit" "tests\short_circuit.sk" "1`n1`n1`n1`n1`n0`n1`n0`n1`n0`n1"

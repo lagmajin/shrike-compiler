@@ -307,6 +307,10 @@ pub const Parser = struct {
       base = ast.tyChar;
     } else if (std.mem.eql(u8, t, "void")) {
       base = ast.tyVoid;
+    } else if (stars > 0) {
+      // Pointer cast target may name a struct type (e.g. (*Point)p). Value casts
+      // to a struct name stay ambiguous with parenthesized expressions and are rejected.
+      base = .{ .kind = .Struct, .name = t };
     } else {
       return null;
     }

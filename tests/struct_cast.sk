@@ -1,0 +1,9 @@
+struct Point { x: int; y: int; }
+
+fn main() -> int {
+  let n: int = 42;
+  let pp: *int = &n;
+  let qp: *Point = (*Point)pp;
+  if (qp == (*Point)pp) { print(1); } else { print(0); }
+  return 0;
+}

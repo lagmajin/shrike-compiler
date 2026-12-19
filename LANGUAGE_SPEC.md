@@ -75,9 +75,9 @@ primary    := INT | FLOAT | DOUBLE | BOOL | CHAR | STRING | "null" | IDENT | IDE
 - 比較演算子（`== != < <= > >=`）: 同型同士。符号なし整数は符号なし比較（ult 等）、
   符号付きは符号付き比較（slt 等）。bool は `==`/`!=` のみ。
 - 単項 `-`: 整数型（int/uint/int64/uint64）/ float / double に対して可。結果は元の型。
-- 明示的キャスト `(T)expr`: キャスト先 T に書けるのはプリミティブ型（int/uint/int64/uint64/float/double/char）
-  とそのポインタ（`*void` など。最大 7 段）。構造体名・構造体ポインタはキャスト先に書けない
-  （括弧付き式 `(*p)` との曖昧性を避けるため）。
+- 明示的キャスト `(T)expr`: キャスト先 T に書けるのはプリミティブ型（int/uint/short/ushort/int64/uint64/float/double/char）
+  とそのポインタ（`*void` など、最大 7 段）。ポインタ型のキャスト先では構造体名も書ける
+  （例: `(*Point)p`、値型 `(Point)p` は曖昧性のため不可）。
   許可される変換: 数値/char 相互（符号拡張・ゼロ拡張・切り詰め・int↔浮動小数点・float↔double）、
   任意のポインタ↔ポインタ（`*void` 経由を含む）、ポインタ↔整数（int/uint/int64/uint64）、
   `null` → ポインタ。bool・構造体・配列のキャストは診断エラー。
