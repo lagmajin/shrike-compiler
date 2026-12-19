@@ -1,0 +1,24 @@
+import "stdlib.sk";
+
+fn main(argc: int, argv: **char) -> int {
+  if (argc < 3) {
+    puts("usage: cp <src> <dst>");
+    return 1;
+  }
+  let src = fopen(argv[1], "r");
+  if (src == null) { puts("cannot open source"); return 1; }
+  let dst = fopen(argv[2], "w");
+  if (dst == null) { puts("cannot open dest"); fclose(src); return 1; }
+  let buf = malloc(4096);
+  let n: uint64 = 0;
+  while (true) {
+    n = fread(buf, 1, 4096, src);
+    if (n == 0) { break; }
+    fwrite(buf, 1, n, dst);
+  }
+  free(buf);
+  fclose(src);
+  fclose(dst);
+  puts("copied");
+  return 0;
+}

@@ -384,6 +384,21 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $abGenDir "bridge.h"))) {
   }
 }
 
+# stdlib demo: cp (file copy) using malloc/free/fopen/fread/fwrite via a Shrike module
+$cpExe = Join-Path $build "cp_demo.exe"
+$cpCache = Join-Path $build "cp_demo_cache"
+if (Test-Path $cpCache) { Remove-Item -Recurse -Force $cpCache }
+$cpErr = (& $shrike build "tests\cp.sk" -o $cpExe --clang $zig --cache $cpCache 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $cpExe)) {
+  Fail "stdlib cp demo" "build failed: $cpErr"
+} else {
+  $src = Join-Path $root "tests\testdata\hello.txt"
+  $dst = Join-Path $build "copied.txt"
+  if (Test-Path $dst) { Remove-Item -Force $dst }
+  $actual = (@(& $cpExe $src $dst) -join "`n").Trim()
+  if ($actual -eq "copied" -and (Test-Path $dst)) { Pass "stdlib cp demo" } else { Fail "stdlib cp demo" "actual=[$actual]" }
+}
+
 # Unsupported C type must be diagnosed, not miscompiled
 $badErr = (& $shrike import "tests\cpp_dep\bad_union.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
 if ($LASTEXITCODE -ne 0 -and $badErr -match "union") {
