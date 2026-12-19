@@ -5,7 +5,7 @@ const sema = @import("sema.zig");
 const VarInfo = struct { reg: []const u8, ty: ast.Ty };
 const DropEntry = struct { name: []const u8, reg: []const u8, ty: ast.Ty };
 const Val = struct { s: []const u8, ty: ast.Ty };
-const LoopCtx = struct { brk: []const u8, cont: []const u8 };
+const LoopCtx = struct { brk: []const u8, cont: []const u8, body_scope: usize };
 
 fn formatDouble(alloc: std.mem.Allocator, v: f64) ![]const u8 {
   const raw = try std.fmt.allocPrint(alloc, "{e}", .{v});
@@ -248,6 +248,23 @@ const Gen = struct {
     }
   }
 
+  fn emitScopeDropsDownTo(self: *Gen, min_depth: usize) !void {
+    var si = self.drop_scopes.items.len;
+    while (si > min_depth) {
+      si -= 1;
+      const top = &self.drop_scopes.items[si];
+      var i = top.items.len;
+      while (i > 0) {
+        i -= 1;
+        const de = top.items[i];
+        if (self.moved.contains(de.name)) continue;
+        if (!self.isDroppable(de.ty)) continue;
+        const drop_name = try std.fmt.allocPrint(self.alloc, "drop_{s}", .{de.ty.name});
+        try self.emit("  call void @{s}(ptr {s})\n", .{ drop_name, de.reg });
+      }
+    }
+  }
+
   fn collectMovedStmt(self: *Gen, s: *ast.Stmt) void {
     switch (s.kind) {
       .let, .assign, .expr_stmt => {
@@ -429,7 +446,7 @@ const Gen = struct {
         try self.emit("  br i1 {s}, label %{s}, label %{s}\n", .{ cond.s, lbody, lend });
         try self.emit("{s}:\n", .{lbody});
         self.terminated = false;
-        try self.loops.append(.{ .brk = lend, .cont = lcond });
+        try self.loops.append(.{ .brk = lend, .cont = lcond, .body_scope = self.scopes.items.len });
         try self.emitStmtList(s.then.items);
         _ = self.loops.pop();
         if (!self.terminated) try self.emit("  br label %{s}\n", .{lcond});
@@ -455,7 +472,7 @@ const Gen = struct {
         }
         try self.emit("{s}:\n", .{lbody});
         self.terminated = false;
-        try self.loops.append(.{ .brk = lend, .cont = lstep });
+        try self.loops.append(.{ .brk = lend, .cont = lstep, .body_scope = self.scopes.items.len });
         try self.emitStmtList(s.then.items);
         _ = self.loops.pop();
         if (!self.terminated) try self.emit("  br label %{s}\n", .{lstep});
@@ -469,16 +486,16 @@ const Gen = struct {
       },
       .break_ => {
         if (self.loops.items.len > 0) {
-          try self.emitScopeDrops();
           const ctx = self.loops.items[self.loops.items.len - 1];
+          try self.emitScopeDropsDownTo(ctx.body_scope);
           try self.emit("  br label %{s}\n", .{ctx.brk});
           self.terminated = true;
         }
       },
       .continue_ => {
         if (self.loops.items.len > 0) {
-          try self.emitScopeDrops();
           const ctx = self.loops.items[self.loops.items.len - 1];
+          try self.emitScopeDropsDownTo(ctx.body_scope);
           try self.emit("  br label %{s}\n", .{ctx.cont});
           self.terminated = true;
         }

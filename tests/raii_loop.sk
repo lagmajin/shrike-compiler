@@ -1,0 +1,17 @@
+struct Res { id: int; }
+
+extern fn puts(s: *char) -> int;
+
+fn drop_Res(r: *Res) {
+  puts("dropped");
+}
+
+fn main() -> int {
+  let i: int = 0;
+  while (i < 3) {
+    let r = Res { id: i };
+    if (i == 1) { break; }
+    i = i + 1;
+  }
+  return 0;
+}
