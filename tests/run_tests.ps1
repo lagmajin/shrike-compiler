@@ -55,6 +55,7 @@ function Test-Diagnostic {
 $fastmathC = Join-Path $root "tests\cpp_dep\fastmath.c"
 
 Invoke-ProgramTest "sample" "tests\sample.sk" "42`n0`n1`n2`n1"
+Invoke-ProgramTest "linked_list" "tests\linked_list.sk" "3`n60`n30`n2`n30`n2"
 Invoke-ProgramTest "float" "tests\float.sk" "3.750000`n1`n1"
 Invoke-ProgramTest "double" "tests\double.sk" "2.000000`n1`n-2.500000`n0.000000"
 Invoke-ProgramTest "foreign_double" "tests\foreign_double.sk" "7.000000" $fastmathC

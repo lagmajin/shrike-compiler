@@ -1,0 +1,85 @@
+// linked_list.sk - 片方向リスト（スタック）のデモ
+// struct + malloc/free + ポインタ + 関数 + while を組み合わせた少し複雑なサンプル。
+// ビルド: shrike build linked_list.sk -o ll.exe
+//   または: shrike build linked_list.sk --msvc -o ll.exe
+import "stdlib.sk";
+
+struct Node {
+  value: int;
+  next: *Node;
+}
+
+// 新しいノードを作り、head の前に連結して新しい先頭を返す（push）。
+fn push(head: *Node, v: int) -> *Node {
+  let raw = malloc(24);
+  let n: *Node = (*Node)raw;
+  n.value = v;
+  n.next = head;
+  return n;
+}
+
+fn count_list(head: *Node) -> int {
+  let c: int = 0;
+  let cur: *Node = head;
+  while (cur != null) {
+    c = c + 1;
+    cur = cur.next;
+  }
+  return c;
+}
+
+fn sum_list(head: *Node) -> int {
+  let total: int = 0;
+  let cur: *Node = head;
+  while (cur != null) {
+    total = total + cur.value;
+    cur = cur.next;
+  }
+  return total;
+}
+
+// 先頭ノードを取り外して free し、その値を返す（pop 相当）。
+// 呼び出し側の head は更新されないため、main 側で head = head.next を進めてから呼ぶ。
+fn free_node(n: *Node) -> int {
+  let v: int = n.value;
+  free((*void)n);
+  return v;
+}
+
+// リスト全体を free し、解放したノード数を返す。
+fn free_list(head: *Node) -> int {
+  let freed: int = 0;
+  let cur: *Node = head;
+  while (cur != null) {
+    let nxt: *Node = cur.next;
+    free((*void)cur);
+    cur = nxt;
+    freed = freed + 1;
+  }
+  return freed;
+}
+
+fn main() -> int {
+  let head: *Node = null;
+
+  head = push(head, 10);
+  head = push(head, 20);
+  head = push(head, 30);
+
+  print(count_list(head));   // 3
+  print(sum_list(head));     // 60 (30+20+10)
+
+  // 先頭（30）を pop: head を 20 へ進めてから旧先頭を free。
+  let top: *Node = head;
+  let popped: int = free_node(top);
+  head = head.next;
+  print(popped);            // 30
+
+  print(count_list(head));   // 2
+  print(sum_list(head));     // 30 (20+10)
+
+  let freed: int = free_list(head);
+  print(freed);             // 2
+
+  return 0;
+}
