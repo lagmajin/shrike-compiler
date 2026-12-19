@@ -262,7 +262,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1
 実行・リンク・出力比較（27プログラム）、診断（7件）、関数単位差分コンパイル（4ケース）、
 C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依存無効化・stdint 到達性）、
 `shrike build` による vcpkg 風 C API ライブラリ・C++ ブリッジ・共有 DLL のビルド/実行、
-常駐モードまでを自動で検証する（計 63 チェック）。
+常駐モードまでを自動で検証する（計 66 チェック）。
 
 個別テスト:
 
@@ -343,6 +343,10 @@ C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依�
   `extern fn` 側から `-l shlib` でリンク・実行 → 実行結果 `42,42`
 - `tests/cpp_dep/fastmath.h` + `tests/use_foreign_import.sk`: `import` 文経由の
   外部 C 関数呼び出し → 実行結果 `42,42`、キャッシュ hit も確認済み
+- `tests/cp.sk`: stdlib.sk 経由で malloc/free/fopen/fread/fwrite を使い、ファイルをコピー
+  → 実行結果 `copied`
+- `tests/wc.sk`: stdlib.sk 経由で malloc/free/fopen/fread を使い、ファイルの行数を数える
+  → 実行結果 `1`
 - `tests/incremental/*.sk`: 関数単位の差分コンパイル（ヒット/ミスと
   シグネチャ変更時の依存無効化）を確認済み
 

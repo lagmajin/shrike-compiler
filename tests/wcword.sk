@@ -1,0 +1,38 @@
+import "stdlib.sk";
+
+fn main(argc: int, argv: **char) -> int {
+  if (argc < 2) {
+    puts("usage: wcword <file>");
+    return 1;
+  }
+  let f = fopen(argv[1], "r");
+  if (f == null) {
+    puts("cannot open file");
+    return 1;
+  }
+  let buf = malloc(4096);
+  let words: int = 0;
+  let in_word: int = 0;
+  let n: uint64 = 0;
+  while (true) {
+    n = fread(buf, 1, 4095, f);
+    if (n == 0) { break; }
+    let s = (*char)buf;
+    s[(int)n] = (char)0;
+    let i: int = 0;
+    while (i < (int)n) {
+      let c: int = (int)s[i];
+      if (c == 32 || c == 10 || c == 9 || c == 13) {
+        in_word = 0;
+      } else {
+        if (in_word == 0) { words = words + 1; }
+        in_word = 1;
+      }
+      i = i + 1;
+    }
+  }
+  free(buf);
+  fclose(f);
+  print(words);
+  return 0;
+}
