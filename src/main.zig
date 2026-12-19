@@ -9,14 +9,14 @@ const clangimport = @import("clangimport.zig");
 const bridgegen = @import("bridgegen.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.42.0";
+const COMPILER_VERSION = "shrike-0.43.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {
   std.debug.print("usage:\n", .{});
   std.debug.print("  shrike <input.sk> [-o output.ll] [--cache dir] [--time] [--clang <clang-or-zig>] [-I dir]... [--cpp] [--debug] [--stats]\n", .{});
   std.debug.print("  shrike build <input.sk>... [-o out.exe] [--cache dir] [--clang <zig-or-clang>] [--cc <driver>]\n", .{});
-  std.debug.print("               [-I dir]... [-L dir]... [-l lib]... [--shared] [--cpp]\n", .{});
+  std.debug.print("               [-I dir]... [-L dir]... [-l lib]... [--shared] [--cpp] [--msvc]\n", .{});
   std.debug.print("  shrike import <header.h> [-o bindings.sk] [--cache dir] [--clang <clang-or-zig>] [-I dir]... [--cpp] [--bridge <dir>]\n", .{});
   std.debug.print("  shrike serve   (persistent mode; reads 'compile <in> <out> [cache]' / 'quit')\n", .{});
 }
@@ -68,6 +68,7 @@ fn runBuild(
   libs: []const []const u8,
   shared: bool,
   cpp: bool,
+  msvc: bool,
 ) !bool {
   if (inputs.len == 0) return false;
   var seen = std.StringHashMap(void).init(alloc);
@@ -92,6 +93,10 @@ fn runBuild(
     const stem = if (std.mem.lastIndexOfScalar(u8, bn, '.')) |dot| bn[0..dot] else bn;
     const ext = if (shared) ".dll" else ".exe";
     out_path = try std.fmt.allocPrint(alloc, "{s}/{s}{s}", .{ cache_dir, stem, ext });
+  }
+
+  if (msvc) {
+    return linkMsvc(alloc, ir_paths.items, out_path, cache_dir, shared);
   }
 
   var driver: []const u8 = "zig";
@@ -132,6 +137,137 @@ fn runBuild(
     return false;
   }
   std.debug.print("built {s}\n", .{out_path});
+  return true;
+}
+
+fn findVcvars(alloc: std.mem.Allocator) ?[]const u8 {
+  if (std.process.getEnvVarOwned(alloc, "VCVARS64")) |v| return v else |_| {}
+  const known = [_][]const u8{
+    "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat",
+    "C:\\Program Files\\Microsoft Visual Studio\\18\\Professional\\VC\\Auxiliary\\Build\\vcvars64.bat",
+    "C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Auxiliary\\Build\\vcvars64.bat",
+    "C:\\Program Files\\Microsoft Visual Studio\\18\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat",
+    "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat",
+    "C:\\Program Files\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat",
+    "C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat",
+    "C:\\Program Files (x86)\\Microsoft Visual Studio\\2019\\BuildTools\\VC\\Auxiliary\\Build\\vcvars64.bat",
+  };
+  for (known) |c| {
+    if (std.fs.accessAbsolute(c, .{})) |_| return c else |_| {}
+  }
+  const roots = [_][]const u8{
+    "C:\\Program Files\\Microsoft Visual Studio",
+    "C:\\Program Files (x86)\\Microsoft Visual Studio",
+  };
+  for (roots) |root| {
+    const rd = std.fs.cwd().openDir(root, .{}) catch continue;
+    var it = rd.iterate();
+    while (it.next() catch null) |ver_entry| {
+      if (ver_entry.kind != .directory) continue;
+      const vdir = std.fs.path.join(alloc, &.{ root, ver_entry.name }) catch continue;
+      const vd = std.fs.cwd().openDir(vdir, .{}) catch continue;
+      var it2 = vd.iterate();
+      while (it2.next() catch null) |ed_entry| {
+        if (ed_entry.kind != .directory) continue;
+        const cand = std.fs.path.join(alloc, &.{ vdir, ed_entry.name, "VC", "Auxiliary", "Build", "vcvars64.bat" }) catch continue;
+        if (std.fs.accessAbsolute(cand, .{})) |_| return cand else |_| {}
+      }
+    }
+  }
+  return null;
+}
+
+fn findClang(alloc: std.mem.Allocator) []const u8 {
+  if (std.process.getEnvVarOwned(alloc, "SHRIKE_CLANG")) |c| return c else |_| {}
+  const known = [_][]const u8{
+    "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\Tools\\Llvm\\x64\\bin\\clang.exe",
+    "C:\\Program Files\\Microsoft Visual Studio\\18\\Professional\\VC\\Tools\\Llvm\\x64\\bin\\clang.exe",
+    "C:\\Program Files\\Microsoft Visual Studio\\18\\Enterprise\\VC\\Tools\\Llvm\\x64\\bin\\clang.exe",
+    "C:\\Program Files\\Microsoft Visual Studio\\18\\BuildTools\\VC\\Tools\\Llvm\\x64\\bin\\clang.exe",
+    "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Tools\\Llvm\\x64\\bin\\clang.exe",
+    "C:\\Program Files\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\Llvm\\x64\\bin\\clang.exe",
+  };
+  for (known) |c| {
+    if (std.fs.accessAbsolute(c, .{})) |_| return c else |_| {}
+  }
+  const roots = [_][]const u8{
+    "C:\\Program Files\\Microsoft Visual Studio",
+    "C:\\Program Files (x86)\\Microsoft Visual Studio",
+  };
+  for (roots) |root| {
+    const rd = std.fs.cwd().openDir(root, .{}) catch continue;
+    var it = rd.iterate();
+    while (it.next() catch null) |ver_entry| {
+      if (ver_entry.kind != .directory) continue;
+      const vdir = std.fs.path.join(alloc, &.{ root, ver_entry.name }) catch continue;
+      const vd = std.fs.cwd().openDir(vdir, .{}) catch continue;
+      var it2 = vd.iterate();
+      while (it2.next() catch null) |ed_entry| {
+        if (ed_entry.kind != .directory) continue;
+        const cand = std.fs.path.join(alloc, &.{ vdir, ed_entry.name, "VC", "Tools", "Llvm", "x64", "bin", "clang.exe" }) catch continue;
+        if (std.fs.accessAbsolute(cand, .{})) |_| return cand else |_| {}
+      }
+    }
+  }
+  return "clang";
+}
+
+fn linkMsvc(alloc: std.mem.Allocator, ir_paths: []const []const u8, out_path: []const u8, cache_dir: []const u8, shared: bool) !bool {
+  const vcvars = findVcvars(alloc) orelse {
+    std.debug.print("error: vcvars64.bat not found (set VCVARS64 env)\n", .{});
+    return false;
+  };
+  const clang = findClang(alloc);
+
+  var bat = std.ArrayList(u8).init(alloc);
+  const w = bat.writer();
+  try w.print("@echo off\r\n", .{});
+  try w.print("call \"{s}\" >nul\r\n", .{vcvars});
+  try w.print("if errorlevel 1 exit /b 1\r\n", .{});
+
+  var objs = std.ArrayList([]const u8).init(alloc);
+  for (ir_paths) |irp| {
+    const obj = if (std.mem.endsWith(u8, irp, ".ll"))
+      try std.fmt.allocPrint(alloc, "{s}.obj", .{irp[0 .. irp.len - 3]})
+    else
+      try std.fmt.allocPrint(alloc, "{s}.obj", .{irp});
+    try objs.append(obj);
+    try w.print("\"{s}\" --target=x86_64-pc-windows-msvc -c \"{s}\" -o \"{s}\"\r\n", .{ clang, irp, obj });
+    try w.print("if errorlevel 1 exit /b 1\r\n", .{});
+  }
+
+  if (shared) {
+    try w.print("lld-link /DLL /OUT:\"{s}\"", .{out_path});
+  } else {
+    try w.print("lld-link /SUBSYSTEM:CONSOLE /OUT:\"{s}\"", .{out_path});
+  }
+  for (objs.items) |o| try w.print(" \"{s}\"", .{o});
+  try w.print(" libcmt.lib kernel32.lib\r\n", .{});
+  try w.print("if errorlevel 1 exit /b 1\r\n", .{});
+
+  const bat_path = try std.fmt.allocPrint(alloc, "{s}/msvc_link.bat", .{cache_dir});
+  std.fs.cwd().writeFile(.{ .sub_path = bat_path, .data = bat.items }) catch |e| {
+    std.debug.print("error: cannot write bat: {s}\n", .{@errorName(e)});
+    return false;
+  };
+
+  var argv = [_][]const u8{ "cmd.exe", "/c", bat_path };
+  var child = std.process.Child.init(&argv, alloc);
+  child.stdout_behavior = .Inherit;
+  child.stderr_behavior = .Inherit;
+  const term = child.spawnAndWait() catch |e| {
+    std.debug.print("error: failed to run msvc link: {s}\n", .{@errorName(e)});
+    return false;
+  };
+  const ok = switch (term) {
+    .Exited => |c| c == 0,
+    else => false,
+  };
+  if (!ok) {
+    std.debug.print("error: msvc link failed\n", .{});
+    return false;
+  }
+  std.debug.print("built {s} (msvc)\n", .{out_path});
   return true;
 }
 
@@ -605,6 +741,7 @@ pub fn main() !void {
     var shared = false;
     var cpp = false;
     var debug = false;
+    var msvc = false;
     var i: usize = 2;
     while (i < args.len) : (i += 1) {
       if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
@@ -623,6 +760,8 @@ pub fn main() !void {
         shared = true;
       } else if (std.mem.eql(u8, args[i], "--debug")) {
         debug = true;
+      } else if (std.mem.eql(u8, args[i], "--msvc")) {
+        msvc = true;
       } else if (std.mem.eql(u8, args[i], "--cpp")) {
         cpp = true;
       } else if ((std.mem.eql(u8, args[i], "-I") or std.mem.eql(u8, args[i], "--include")) and i + 1 < args.len) {
@@ -645,7 +784,7 @@ pub fn main() !void {
       printUsage();
       return;
     }
-    const ok = try runBuild(alloc, inputs.items, output_path, cache_dir, clang_path, cc_path, include_dirs.items, lib_dirs.items, libs.items, shared, cpp);
+    const ok = try runBuild(alloc, inputs.items, output_path, cache_dir, clang_path, cc_path, include_dirs.items, lib_dirs.items, libs.items, shared, cpp, msvc);
     if (!ok) std.process.exit(1);
     return;
   }
