@@ -13,6 +13,12 @@ extern fn strcmp(a: *char, b: *char) -> int;
 extern fn strcpy(dst: *char, src: *char) -> *char;
 extern fn strcat(dst: *char, src: *char) -> *char;
 extern fn atoi(s: *char) -> int;
+extern fn abs(x: int) -> int;
+
+// Math
+extern fn sqrt(x: double) -> double;
+extern fn pow(x: double, y: double) -> double;
+extern fn fabs(x: double) -> double;
 
 // File I/O
 extern fn fopen(path: *char, mode: *char) -> *void;
@@ -22,6 +28,9 @@ extern fn fwrite(buf: *void, size: uint64, count: uint64, f: *void) -> uint64;
 extern fn fputs(s: *char, f: *void) -> int;
 extern fn puts(s: *char) -> int;
 extern fn fgets(buf: *char, n: int, f: *void) -> *char;
+extern fn fseek(f: *void, offset: int64, whence: int) -> int;
+extern fn ftell(f: *void) -> int64;
+extern fn rewind(f: *void);
 
 // Process
 extern fn exit(code: int);
