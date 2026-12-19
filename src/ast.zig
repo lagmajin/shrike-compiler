@@ -133,6 +133,12 @@ pub const Param = struct { name: []const u8, ty: Ty };
 
 pub const Field = struct { name: []const u8, ty: Ty };
 
+pub const ConstDecl = struct {
+  name: []const u8,
+  ty: Ty,
+  value: *Expr,
+};
+
 pub const StructDecl = struct {
   name: []const u8,
   fields: std.ArrayList(Field),

@@ -18,6 +18,7 @@ pub const Checked = struct {
   sigs: std.StringHashMap(FuncSig),
   structs: std.StringHashMap(StructInfo),
   enums: std.StringHashMap(EnumInfo),
+  consts: std.StringHashMap(ast.ConstDecl),
   fnVars: std.ArrayList(std.StringHashMap(ast.Ty)),
   errors: std.ArrayList([]const u8),
 };
@@ -97,6 +98,7 @@ const Analyzer = struct {
   sigs: *const std.StringHashMap(FuncSig),
   structs: *const std.StringHashMap(StructInfo),
   enums: *const std.StringHashMap(EnumInfo),
+  consts: *const std.StringHashMap(ast.ConstDecl),
   vars: *std.StringHashMap(ast.Ty),
   scopes: std.ArrayList(std.StringHashMap(ast.Ty)),
   errors: *std.ArrayList([]const u8),
@@ -145,6 +147,11 @@ const Analyzer = struct {
       _ = coerceIntLiteral(e, expected);
       return expected;
     }
+    if (e.kind == .float_lit and expected.kind == .Double) {
+      e.kind = .double_lit;
+      e.resolved_ty = expected;
+      return expected;
+    }
     if (e.kind == .null_lit and ast.isPtr(expected)) {
       e.resolved_ty = expected;
       return expected;
@@ -163,6 +170,7 @@ const Analyzer = struct {
       .null_lit => return .{ .kind = .NullPtr },
       .ident => {
         if (self.lookupVar(e.text)) |t| return t;
+         if (self.consts.get(e.text)) |cd| return cd.ty;
         self.err("undefined variable");
         return ast.tyInt;
       },
@@ -449,6 +457,10 @@ const Analyzer = struct {
           if (!typesAssignable(vt, t)) self.err("assignment type mismatch");
           return;
         }
+        if (self.consts.contains(s.name)) {
+          self.err("assignment to const");
+          return;
+        }
         const vt = self.lookupVar(s.name) orelse {
           self.err("assignment to undeclared variable");
           return;
@@ -509,10 +521,12 @@ pub fn analyze(
   funcs: *std.ArrayList(ast.Function),
   struct_decls: []ast.StructDecl,
   enum_decls: []ast.EnumDecl,
+  const_decls: []ast.ConstDecl,
 ) anyerror!Checked {
   var errors = std.ArrayList([]const u8).init(alloc);
   var structs = std.StringHashMap(StructInfo).init(alloc);
   var enums = std.StringHashMap(EnumInfo).init(alloc);
+  var consts = std.StringHashMap(ast.ConstDecl).init(alloc);
   var sigs = std.StringHashMap(FuncSig).init(alloc);
   var fnVars = std.ArrayList(std.StringHashMap(ast.Ty)).init(alloc);
 
@@ -546,6 +560,7 @@ pub fn analyze(
     }
   }
 
+  // Process sigs first
   for (funcs.items) |*f| {
     const pslice = try alloc.alloc(ast.Ty, f.params.items.len);
     for (f.params.items, 0..) |p, i| {
@@ -559,6 +574,21 @@ pub fn analyze(
       try errors.append("duplicate function definition");
     }
     try sigs.put(f.name, .{ .params = pslice, .retTy = f.retTy });
+  }
+
+  // Process consts (now sigs is available)
+  for (const_decls) |cd| {
+    if (consts.contains(cd.name)) try errors.append("duplicate const definition");
+    validateType(cd.ty, &structs, &errors);
+    var dummyFn = ast.Function{ .name = "", .params = std.ArrayList(ast.Param).init(alloc), .body = std.ArrayList(*ast.Stmt).init(alloc), .retTy = ast.tyInt, .is_extern = false, .is_export = false };
+    var vars = std.StringHashMap(ast.Ty).init(alloc);
+    var a = Analyzer{ .alloc = alloc, .structs = &structs, .enums = &enums, .sigs = &sigs, .errors = &errors, .scopes = std.ArrayList(std.StringHashMap(ast.Ty)).init(alloc), .consts = &consts, .vars = &vars, .curFn = &dummyFn };
+    var base = std.StringHashMap(ast.Ty).init(alloc);
+    var cit = consts.iterator();
+    while (cit.next()) |e| try base.put(e.key_ptr.*, e.value_ptr.*.ty);
+    try a.scopes.append(base);
+    _ = a.checkExprExpected(cd.value, cd.ty) catch {};
+    try consts.put(cd.name, cd);
   }
 
   for (funcs.items) |*f| {
@@ -575,6 +605,7 @@ pub fn analyze(
       .sigs = &sigs,
       .structs = &structs,
       .enums = &enums,
+      .consts = &consts,
       .vars = &vars,
       .scopes = scopes,
       .errors = &errors,
@@ -584,5 +615,5 @@ pub fn analyze(
     try fnVars.append(vars);
   }
 
-  return .{ .sigs = sigs, .structs = structs, .enums = enums, .fnVars = fnVars, .errors = errors };
+  return .{ .sigs = sigs, .structs = structs, .enums = enums, .consts = consts, .fnVars = fnVars, .errors = errors };
 }

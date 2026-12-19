@@ -28,6 +28,7 @@ pub const Parser = struct {
   imports: std.ArrayList([]const u8),
   structs: std.ArrayList(ast.StructDecl),
   enums: std.ArrayList(ast.EnumDecl),
+  consts: std.ArrayList(ast.ConstDecl),
 
   pub fn init(toks: std.ArrayList(Token), alloc: std.mem.Allocator) Parser {
     return .{
@@ -37,6 +38,7 @@ pub const Parser = struct {
       .imports = std.ArrayList([]const u8).init(alloc),
       .structs = std.ArrayList(ast.StructDecl).init(alloc),
       .enums = std.ArrayList(ast.EnumDecl).init(alloc),
+      .consts = std.ArrayList(ast.ConstDecl).init(alloc),
     };
   }
 
@@ -109,6 +111,11 @@ pub const Parser = struct {
       if (self.peek().kind == .ident and std.mem.eql(u8, self.peek().text, "enum")) {
         _ = self.advance();
         try self.parseEnum();
+        continue;
+      }
+      if (self.peek().kind == .ident and std.mem.eql(u8, self.peek().text, "const")) {
+        _ = self.advance();
+        try self.parseConst();
         continue;
       }
       const before = self.pos;
@@ -279,10 +286,34 @@ pub const Parser = struct {
     try self.enums.append(.{ .name = ename, .items = items });
   }
 
-  fn tryCastType(self: *Parser) ?ast.Ty {
-    var stars: usize = 0;
-    while (self.eatKind(.star)) stars += 1;
-    if (self.peek().kind != .ident) return null;
+   fn parseConst(self: *Parser) ParseErr!void {
+     if (self.peek().kind != .ident) {
+       self.err("expected const name");
+       return;
+     }
+     const cname = self.advance().text;
+     var cty: ?ast.Ty = null;
+     if (self.eatKind(.colon)) {
+       cty = self.parseType();
+       if (cty == null) {
+         self.err("expected type after ':' in const");
+         return;
+       }
+     }
+     if (!self.eatKind(.assign)) {
+       self.err("expected '=' in const declaration");
+       return;
+     }
+     const val = try self.parseExpr();
+     if (!self.eatKind(.semicolon)) self.err("expected ';' after const");
+     const ty = cty orelse val.resolved_ty orelse ast.tyInt;
+     try self.consts.append(.{ .name = cname, .ty = ty, .value = val });
+   }
+
+   fn tryCastType(self: *Parser) ?ast.Ty {
+     var stars: usize = 0;
+     while (self.eatKind(.star)) stars += 1;
+     if (self.peek().kind != .ident) return null;
     const t = self.peek().text;
     var base: ast.Ty = undefined;
     if (std.mem.eql(u8, t, "int")) {

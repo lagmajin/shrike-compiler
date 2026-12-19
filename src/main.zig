@@ -9,12 +9,12 @@ const clangimport = @import("clangimport.zig");
 const bridgegen = @import("bridgegen.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.35.0";
+const COMPILER_VERSION = "shrike-0.37.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {
   std.debug.print("usage:\n", .{});
-  std.debug.print("  shrike <input.sk> [-o output.ll] [--cache dir] [--time] [--clang <clang-or-zig>] [-I dir]... [--cpp]\n", .{});
+  std.debug.print("  shrike <input.sk> [-o output.ll] [--cache dir] [--time] [--clang <clang-or-zig>] [-I dir]... [--cpp] [--debug]\n", .{});
   std.debug.print("  shrike build <input.sk>... [-o out.exe] [--cache dir] [--clang <zig-or-clang>] [--cc <driver>]\n", .{});
   std.debug.print("               [-I dir]... [-L dir]... [-l lib]... [--shared] [--cpp]\n", .{});
   std.debug.print("  shrike import <header.h> [-o bindings.sk] [--cache dir] [--clang <clang-or-zig>] [-I dir]... [--cpp] [--bridge <dir>]\n", .{});
@@ -197,6 +197,7 @@ fn processSkModule(
   funcs: *std.ArrayList(ast.Function),
   structs: *std.ArrayList(ast.StructDecl),
   enums: *std.ArrayList(ast.EnumDecl),
+  consts: *std.ArrayList(ast.ConstDecl),
   import_hashes: *std.ArrayList([]const u8),
   seen: *std.StringHashMap(void),
   had_error: *bool,
@@ -232,6 +233,10 @@ fn processSkModule(
   }
   for (mp.structs.items) |sd| try structs.append(sd);
   for (mp.enums.items) |ed| try enums.append(ed);
+  // Propagate consts
+  for (mp.consts.items) |cd| {
+    try consts.append(cd);
+  }
 
   const mh = try cacheKey(alloc, &.{ "shrike-module-v2", mod_src });
   try import_hashes.append(mh);
@@ -258,7 +263,7 @@ fn processSkModule(
       had_error.* = true;
       return;
     };
-    try processSkModule(alloc, full, tsrc, mod_dir, include_dirs, funcs, structs, enums, import_hashes, seen, had_error);
+     try processSkModule(alloc, full, tsrc, mod_dir, include_dirs, funcs, structs, enums, consts, import_hashes, seen, had_error);
     if (had_error.*) return;
   }
 }
@@ -327,7 +332,7 @@ fn compileOne(
       };
       // Process this module and all transitive .sk imports.
       var seen = std.StringHashMap(void).init(alloc);
-      try processSkModule(alloc, full, mod_src, src_dir, include_dirs, &funcs, &p.structs, &p.enums, &import_hashes, &seen, &had_error);
+      try processSkModule(alloc, full, mod_src, src_dir, include_dirs, &funcs, &p.structs, &p.enums, &p.consts, &import_hashes, &seen, &had_error);
       if (had_error) return false;
       continue;
     }
@@ -410,7 +415,7 @@ fn compileOne(
   t_cache = clockNow(&clock) - ck;
 
   ck = clockNow(&clock);
-  var checked = try sema.analyze(alloc, &funcs, p.structs.items, p.enums.items);
+  var checked = try sema.analyze(alloc, &funcs, p.structs.items, p.enums.items, p.consts.items);
   for (checked.errors.items) |er| {
     std.debug.print("error: {s}\n", .{er});
     had_error = true;
@@ -596,6 +601,7 @@ pub fn main() !void {
     var libs = std.ArrayList([]const u8).init(alloc);
     var shared = false;
     var cpp = false;
+    var debug = false;
     var i: usize = 2;
     while (i < args.len) : (i += 1) {
       if (std.mem.eql(u8, args[i], "-o") and i + 1 < args.len) {
@@ -612,6 +618,8 @@ pub fn main() !void {
         i += 1;
       } else if (std.mem.eql(u8, args[i], "--shared")) {
         shared = true;
+      } else if (std.mem.eql(u8, args[i], "--debug")) {
+        debug = true;
       } else if (std.mem.eql(u8, args[i], "--cpp")) {
         cpp = true;
       } else if ((std.mem.eql(u8, args[i], "-I") or std.mem.eql(u8, args[i], "--include")) and i + 1 < args.len) {

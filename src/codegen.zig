@@ -72,6 +72,7 @@ const Gen = struct {
   moved: std.StringHashMap(void),
   sigs: *const std.StringHashMap(sema.FuncSig),
   structs: *const std.StringHashMap(sema.StructInfo),
+  consts: *const std.StringHashMap(ast.ConstDecl),
   loops: std.ArrayList(LoopCtx),
   terminated: bool = false,
   prefix: []const u8 = "",
@@ -80,6 +81,7 @@ const Gen = struct {
     alloc: std.mem.Allocator,
     sigs: *const std.StringHashMap(sema.FuncSig),
     structs: *const std.StringHashMap(sema.StructInfo),
+    consts: *const std.StringHashMap(ast.ConstDecl),
   ) Gen {
     return .{
       .alloc = alloc,
@@ -91,6 +93,7 @@ const Gen = struct {
       .moved = std.StringHashMap(void).init(alloc),
       .sigs = sigs,
       .structs = structs,
+      .consts = consts,
       .loops = std.ArrayList(LoopCtx).init(alloc),
     };
   }
@@ -660,6 +663,10 @@ const Gen = struct {
         return .{ .s = gname, .ty = .{ .kind = .Char, .ptr_depth = 1 } };
       },
       .ident => {
+        // Const: inline the stored value expression.
+        if (self.consts.get(e.text)) |cd| {
+          return try self.emitExpr(cd.value);
+        }
         const vi = self.findVar(e.text) orelse return .{ .s = "0", .ty = ast.tyInt };
         const t = try self.newTmp();
         const ty = try self.llTy(vi.ty);
@@ -1108,7 +1115,7 @@ pub fn compileFunction(
   idx: usize,
   prefix: []const u8,
 ) anyerror![]const u8 {
-  var g = Gen.init(alloc, &checked.sigs, &checked.structs);
+  var g = Gen.init(alloc, &checked.sigs, &checked.structs, &checked.consts);
   g.prefix = prefix;
   const body = try g.emitFunction(f, &checked.fnVars.items[idx]);
   var out = std.ArrayList(u8).init(alloc);
