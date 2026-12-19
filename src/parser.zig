@@ -352,16 +352,12 @@ pub const Parser = struct {
         self.err("expected array element type");
         return null;
       };
-      if (elem.kind == .Array) {
-        self.err("nested arrays are not supported");
-        return null;
-      }
+      const ep = self.alloc.create(ast.Ty) catch return null;
+      ep.* = elem;
       return .{
         .kind = .Array,
         .array_len = n,
-        .elem_kind = elem.kind,
-        .elem_name = elem.name,
-        .elem_ptr_depth = elem.ptr_depth,
+        .elem = ep,
       };
     }
     if (self.peek().kind != .ident) return null;

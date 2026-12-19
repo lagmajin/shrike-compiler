@@ -7,22 +7,25 @@ pub const Ty = struct {
   name: []const u8 = "",
   ptr_depth: u32 = 0,
   array_len: usize = 0,
-  elem_kind: TyKind = .Int,
-  elem_name: []const u8 = "",
-  elem_ptr_depth: u32 = 0,
+  elem: ?*Ty = null,   // for Array kind: element type (recursive, incl. nested arrays)
 
   pub fn eql(a: Ty, b: Ty) bool {
     if (a.kind != b.kind or a.ptr_depth != b.ptr_depth) return false;
     if (a.kind == .Array) {
-      return a.array_len == b.array_len and a.elem_kind == b.elem_kind and
-        a.elem_ptr_depth == b.elem_ptr_depth and std.mem.eql(u8, a.elem_name, b.elem_name);
+      if (a.array_len != b.array_len) return false;
+      const ae = a.elem;
+      const be = b.elem;
+      if (ae == null and be == null) return true;
+      if (ae == null or be == null) return false;
+      return ae.?.eql(be.?.*);
     }
     return std.mem.eql(u8, a.name, b.name);
   }
 
   pub fn elemOf(a: Ty) ?Ty {
     if (a.kind != .Array or a.ptr_depth != 0) return null;
-    return Ty{ .kind = a.elem_kind, .name = a.elem_name, .ptr_depth = a.elem_ptr_depth };
+    const e = a.elem orelse return null;
+    return e.*;
   }
 };
 
@@ -56,7 +59,9 @@ pub fn isPtr(t: Ty) bool {
 
 pub fn elemTy(t: Ty) ?Ty {
   if (t.ptr_depth == 0) return null;
-  return Ty{ .kind = t.kind, .name = t.name, .ptr_depth = t.ptr_depth - 1 };
+  var out = Ty{ .kind = t.kind, .name = t.name, .ptr_depth = t.ptr_depth - 1 };
+  out.elem = t.elem;
+  return out;
 }
 
 pub fn ptrTo(t: Ty) Ty {

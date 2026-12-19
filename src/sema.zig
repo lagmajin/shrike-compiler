@@ -355,17 +355,16 @@ const Analyzer = struct {
           return ast.tyInt;
         }
         const et = try self.checkExpr(e.args.items[0]);
-        if (et.kind == .Array) self.err("nested arrays are not supported");
         for (e.args.items[1..]) |a| {
           const t = try self.checkExpr(a);
           if (!t.eql(et)) self.err("array literal element type mismatch");
         }
+        const ep = try self.alloc.create(ast.Ty);
+        ep.* = et;
         return .{
           .kind = .Array,
           .array_len = e.args.items.len,
-          .elem_kind = et.kind,
-          .elem_name = et.name,
-          .elem_ptr_depth = et.ptr_depth,
+          .elem = ep,
         };
       },
       .index => {

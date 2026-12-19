@@ -67,6 +67,7 @@ Invoke-ProgramTest "shorts" "tests\shorts.sk" "7`n60000`n-5536`n60000`n-5`n65531
 Invoke-ProgramTest "ops" "tests\ops.sk" "1`n1`n0`n1"
 Invoke-ProgramTest "short_circuit" "tests\short_circuit.sk" "1`n1`n1`n1`n1`n0`n1`n0`n1`n0`n1"
 Invoke-ProgramTest "arrays" "tests\arrays.sk" "10`n30`n5`n99`n11`n145"
+Invoke-ProgramTest "multidim" "tests\multidim.sk" "1`n3`n4`n6`n99`n2"
 Invoke-ProgramTest "foreign_arrays" "tests\foreign_arrays.sk" "10`n20`n28" $fastmathC
 Invoke-ProgramTest "enums" "tests\enums.sk" "2`n0`n5`n6`n-3`n5`n6"
 Invoke-ProgramTest "null" "tests\null.sk" "0`n1`n42`n1`n0`n7`n1`n1"
