@@ -9,7 +9,7 @@ const clangimport = @import("clangimport.zig");
 const bridgegen = @import("bridgegen.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.32.0";
+const COMPILER_VERSION = "shrike-0.33.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {
@@ -183,6 +183,86 @@ fn cacheKey(alloc: std.mem.Allocator, parts: []const []const u8) ![]const u8 {
   return try alloc.dupe(u8, &hex);
 }
 
+// Process a .sk module and all its transitive .sk imports:
+// - resolve path, read source
+// - parse, inline extern surfaces (structs/enums/funcs) into the caller's module
+// - collect content-addressed hash for this module + all transitive deps
+// - dedup by realpath so a module is processed only once
+fn processSkModule(
+  alloc: std.mem.Allocator,
+  mod_path: []const u8,
+  mod_src: []const u8,
+  src_dir: []const u8,
+  include_dirs: []const []const u8,
+  funcs: *std.ArrayList(ast.Function),
+  structs: *std.ArrayList(ast.StructDecl),
+  enums: *std.ArrayList(ast.EnumDecl),
+  import_hashes: *std.ArrayList([]const u8),
+  seen: *std.StringHashMap(void),
+  had_error: *bool,
+) !void {
+  const rp = std.fs.cwd().realpathAlloc(alloc, mod_path) catch mod_path;
+  if (seen.contains(rp)) return;
+  try seen.put(rp, {});
+
+  const mtoks = try lexer.tokenize(mod_src, alloc);
+  var mp = parser.Parser.init(mtoks, alloc);
+  const mfuncs = try mp.parseProgram();
+  for (mp.errors.items) |er| {
+    std.debug.print("error: module '{s}': {s}\n", .{ mod_path, er });
+    had_error.* = true;
+  }
+  if (had_error.*) return;
+
+  for (mfuncs.items) |mf| {
+    if (mf.is_extern) {
+      try funcs.append(mf);
+    } else {
+      var params = std.ArrayList(ast.Param).init(alloc);
+      for (mf.params.items) |pp| try params.append(pp);
+      try funcs.append(.{
+        .name = mf.name,
+        .params = params,
+        .body = std.ArrayList(*ast.Stmt).init(alloc),
+        .retTy = mf.retTy,
+        .is_extern = true,
+        .is_export = false,
+      });
+    }
+  }
+  for (mp.structs.items) |sd| try structs.append(sd);
+  for (mp.enums.items) |ed| try enums.append(ed);
+
+  const mh = try cacheKey(alloc, &.{ "shrike-module-v2", mod_src });
+  try import_hashes.append(mh);
+  std.debug.print("shrike-module: {s} -> {s}\n", .{ mod_path, mh });
+
+  // Recurse into transitive .sk imports.
+  const mod_dir = std.fs.path.dirname(mod_path) orelse src_dir;
+  for (mp.imports.items) |imp| {
+    if (!std.mem.endsWith(u8, imp, ".sk")) continue;
+    var full = try std.fs.path.join(alloc, &.{ mod_dir, imp });
+    var mod_opt: ?[]const u8 = std.fs.cwd().readFileAlloc(alloc, full, 64 * 1024 * 1024) catch null;
+    if (mod_opt == null) {
+      for (include_dirs) |dir| {
+        const cand = try std.fs.path.join(alloc, &.{ dir, imp });
+        if (std.fs.cwd().readFileAlloc(alloc, cand, 64 * 1024 * 1024)) |data| {
+          full = cand;
+          mod_opt = data;
+          break;
+        } else |_| {}
+      }
+    }
+    const tsrc = mod_opt orelse {
+      std.debug.print("error: module '{s}' not found\n", .{imp});
+      had_error.* = true;
+      return;
+    };
+    try processSkModule(alloc, full, tsrc, mod_dir, include_dirs, funcs, structs, enums, import_hashes, seen, had_error);
+    if (had_error.*) return;
+  }
+}
+
 fn compileOne(
   alloc: std.mem.Allocator,
   input_path: []const u8,
@@ -227,6 +307,8 @@ fn compileOne(
   for (p.imports.items) |imp| {
     // Shrike module import: "foo.sk" surfaces its declarations as extern bindings.
     if (std.mem.endsWith(u8, imp, ".sk")) {
+      // Recursively collect all transitive .sk module sources and hashes.
+      // We process the direct module first, then walk its imports.
       var full = try std.fs.path.join(alloc, &.{ src_dir, imp });
       var mod_opt: ?[]const u8 = std.fs.cwd().readFileAlloc(alloc, full, 64 * 1024 * 1024) catch null;
       if (mod_opt == null) {
@@ -243,35 +325,10 @@ fn compileOne(
         std.debug.print("error: module '{s}' not found (searched source dir and -I dirs)\n", .{imp});
         return false;
       };
-      const mtoks = try lexer.tokenize(mod_src, alloc);
-      var mp = parser.Parser.init(mtoks, alloc);
-      const mfuncs = try mp.parseProgram();
-      for (mp.errors.items) |er| {
-        std.debug.print("error: module '{s}': {s}\n", .{ imp, er });
-        had_error = true;
-      }
+      // Process this module and all transitive .sk imports.
+      var seen = std.StringHashMap(void).init(alloc);
+      try processSkModule(alloc, full, mod_src, src_dir, include_dirs, &funcs, &p.structs, &p.enums, &import_hashes, &seen, &had_error);
       if (had_error) return false;
-      for (mfuncs.items) |mf| {
-        if (mf.is_extern) {
-          try funcs.append(mf);
-        } else {
-          var params = std.ArrayList(ast.Param).init(alloc);
-          for (mf.params.items) |pp| try params.append(pp);
-          try funcs.append(.{
-            .name = mf.name,
-            .params = params,
-            .body = std.ArrayList(*ast.Stmt).init(alloc),
-            .retTy = mf.retTy,
-            .is_extern = true,
-            .is_export = false,
-          });
-        }
-      }
-      for (mp.structs.items) |sd| try p.structs.append(sd);
-      for (mp.enums.items) |ed| try p.enums.append(ed);
-      const mh = try cacheKey(alloc, &.{ "shrike-module-v1", mod_src });
-      try import_hashes.append(mh);
-      std.debug.print("shrike-module: {s} -> {s}\n", .{ imp, mh });
       continue;
     }
     var full = try std.fs.path.join(alloc, &.{ src_dir, imp });
