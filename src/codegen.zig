@@ -469,6 +469,7 @@ const Gen = struct {
       },
       .break_ => {
         if (self.loops.items.len > 0) {
+          try self.emitScopeDrops();
           const ctx = self.loops.items[self.loops.items.len - 1];
           try self.emit("  br label %{s}\n", .{ctx.brk});
           self.terminated = true;
@@ -476,6 +477,7 @@ const Gen = struct {
       },
       .continue_ => {
         if (self.loops.items.len > 0) {
+          try self.emitScopeDrops();
           const ctx = self.loops.items[self.loops.items.len - 1];
           try self.emit("  br label %{s}\n", .{ctx.cont});
           self.terminated = true;

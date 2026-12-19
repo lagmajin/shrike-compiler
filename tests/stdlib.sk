@@ -1,11 +1,26 @@
 // stdlib.sk - minimal standard library for Shrike (C ABI wrappers)
 // Import with: import "stdlib.sk";
 
+// Memory
 extern fn malloc(size: uint64) -> *void;
 extern fn free(p: *void);
+extern fn memcpy(dst: *void, src: *void, n: uint64) -> *void;
+extern fn memset(dst: *void, val: int, n: uint64) -> *void;
+
+// String (C stdlib)
+extern fn strlen(s: *char) -> uint64;
+extern fn strcmp(a: *char, b: *char) -> int;
+extern fn strcpy(dst: *char, src: *char) -> *char;
+extern fn strcat(dst: *char, src: *char) -> *char;
+
+// File I/O
 extern fn fopen(path: *char, mode: *char) -> *void;
 extern fn fclose(f: *void) -> int;
 extern fn fread(buf: *void, size: uint64, count: uint64, f: *void) -> uint64;
 extern fn fwrite(buf: *void, size: uint64, count: uint64, f: *void) -> uint64;
 extern fn fputs(s: *char, f: *void) -> int;
 extern fn puts(s: *char) -> int;
+extern fn fgets(buf: *char, n: int, f: *void) -> *char;
+
+// Process
+extern fn exit(code: int);
