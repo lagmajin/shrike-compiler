@@ -71,6 +71,7 @@ Invoke-ProgramTest "foreign_arrays" "tests\foreign_arrays.sk" "10`n20`n28" $fast
 Invoke-ProgramTest "enums" "tests\enums.sk" "2`n0`n5`n6`n-3`n5`n6"
 Invoke-ProgramTest "null" "tests\null.sk" "0`n1`n42`n1`n0`n7`n1`n1"
 Invoke-ProgramTest "loop_control" "tests\loop_control.sk" "12`n6`n6"
+Invoke-ProgramTest "argc_argv" "tests\argc_argv.sk" "1"
 Invoke-ProgramTest "for_loops" "tests\for_loops.sk" "15`n8`n3`n4"
 Invoke-ProgramTest "block_scope" "tests\block_scope.sk" "1`n2`n1`n1`n2`n0`n1`n2`n99`n5"
 Invoke-ProgramTest "pointers" "tests\pointers.sk" "42`n43"

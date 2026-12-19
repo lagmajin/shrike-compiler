@@ -20,6 +20,7 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
   外側と同名でも shadowing 可。ブロック終了後は内側の束縛は見えなくなり診断エラー。
   `for (let i = ...)` の束縛はループに閉じる）
 - 関数（パラメータと戻り値型 `->`）、外部 C 関数の `extern fn` 宣言
+  （`fn main(argc: int, argv: **char) -> int` でコマンドライン引数を受け取れる）
 - ポインタ型（`*int`〜`**int` などの複数レベル、最大 7 段）、`&x` / `*p`、`*p = e`・`**pp = e` 代入、`p[i]` 添字、`void**` やハンドル出力引数
 - `null` リテラルと `let` の型注釈（`let p: *int = null;`、`p == null` / `p != null` 比較）
 - `struct` 宣言、構造体リテラル `Point { x: 1, y: 2 }`、フィールド参照/代入（`p.x` / `p.x = e`）、
@@ -256,7 +257,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1
 実行・リンク・出力比較（27プログラム）、診断（7件）、関数単位差分コンパイル（4ケース）、
 C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依存無効化・stdint 到達性）、
 `shrike build` による vcpkg 風 C API ライブラリ・C++ ブリッジ・共有 DLL のビルド/実行、
-常駐モードまでを自動で検証する（計 58 チェック）。
+常駐モードまでを自動で検証する（計 59 チェック）。
 
 個別テスト:
 
@@ -275,6 +276,8 @@ C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依�
 - `tests/null.sk`: `null` 代入・`p == null` 比較・再帰構造体のポインタメンバ・`let` 型注釈
   → 実行結果 `0,1,42,1,0,7,1,1`
 - `tests/loop_control.sk`: `break` / `continue`・ネストループ → 実行結果 `12,6,6`
+- `tests/argc_argv.sk`: `fn main(argc: int, argv: **char)` でコマンドライン引数を受け取る
+  → 引数なし実行で `1`
 - `tests/for_loops.sk`: C 風 `for (init; cond; step)`、`continue` が step へ、`break`、`for(;;)` → 実行結果 `15,8,3,4`
 - `tests/block_scope.sk`: if/for/while/`{}` のレキシカルスコープ、shadowing、ブロック外参照診断
   → 実行結果 `1,2,1,1,2,0,1,2,99,5`
