@@ -78,6 +78,7 @@ Invoke-ProgramTest "block_scope" "tests\block_scope.sk" "1`n2`n1`n1`n2`n0`n1`n2`
 Invoke-ProgramTest "raii" "tests\raii.sk" "closed`n0"
 Invoke-ProgramTest "raii_move2" "tests\raii_move2.sk" "dropped`n0"
 Invoke-ProgramTest "raii_move3" "tests\raii_move3.sk" "2`ndropped"
+Invoke-ProgramTest "raii_copy" "tests\raii_copy.sk" "7`n7`ndropped`ndropped"
 Invoke-ProgramTest "pointers" "tests\pointers.sk" "42`n43"
 Invoke-ProgramTest "ptr_arith" "tests\ptr_arith.sk" "10`n30`n20`n40`n10`n40"
 Invoke-ProgramTest "ptr_index" "tests\ptr_index.sk" "10`n30`n20`n99"

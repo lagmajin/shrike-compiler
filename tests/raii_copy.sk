@@ -1,0 +1,19 @@
+struct Res { id: int; }
+
+extern fn puts(s: *char) -> int;
+
+fn drop_Res(r: *Res) {
+  puts("dropped");
+}
+
+fn copy_Res(r: *Res) -> Res {
+  return Res { id: r.id };
+}
+
+fn main() -> int {
+  let r = Res { id: 7 };
+  let c = copy_Res(&r);
+  print(c.id);
+  print(r.id);
+  return 0;
+}

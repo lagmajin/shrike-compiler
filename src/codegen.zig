@@ -300,7 +300,10 @@ const Gen = struct {
       },
       .binary => {},
       .call => {
-        for (e.args.items) |a| self.collectMovedExpr(a);
+        // copy_* functions do not move their arguments (they produce a copy).
+        if (!std.mem.startsWith(u8, e.text, "copy_")) {
+          for (e.args.items) |a| self.collectMovedExpr(a);
+        }
       },
       .field_access => {},
       .index => {},
