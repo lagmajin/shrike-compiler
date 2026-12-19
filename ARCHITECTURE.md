@@ -176,6 +176,8 @@ header.h
   shadowing を許可し、ブロック終了後は見えなくなる。for の init let はループスコープに閉じる。
   codegen は各 let に `%v_name_N` の一意 alloca を割り当て、`let_regs` で statement から
   reg を解決する。sema は inferred let の型を `Stmt.ty` に記録して per-let の alloca 型を正確にする。
+- RAII: `drop_T(p: *T)` convention で scope-based auto-drop。ブロック終了時に非 escaped な
+  ローカルを drop する（moved set で escaped を除外）。move/copy 未対応、早期 return/break/continue は leak。
 - 関数は `fn name(param: type, ...) -> retType { ... }` 形式。
 - `print` は `printf` にマッピングする（float は ABI に合わせて double へ fpext、
   char は i8 から i32 へ zext）。
@@ -228,8 +230,11 @@ header.h
      SHA-256 を記録し、読み込み時に再検証して依存変更を検出する。
      `zig cc` は `-Xclang -ast-dump=json` 時に終了コード非 0 を返すことがあるため、
      stdout が JSON として解釈できれば成功とみなす。
-  Phase 4 で Clang Importer を本線（C++ クラス・MSVC ABI・COM 対応）へ拡張する。
-  解析器バージョンは `shrike-cppimport-v6` / `shrike-clangimport-v4`。
+  `--cpp` で C++ モード（`-x c++`）に切り替え、`NamespaceDecl` を再帰し、
+  `CXXRecordDecl` を opaque struct、public `CXXMethodDecl` を `ClassName_method(self: *ClassName, ...)`
+  として取り込む（private/テンプレート/implicit はスキップ）。
+  Phase 4 の残り: MSVC ABI・COM・自動ラッパー生成・Vulkan/DX12 実ヘッダー対応。
+  解析器バージョンは `shrike-cppimport-v6` / `shrike-clangimport-v8`。
 - コンパイルキャッシュは単一ソース前提のファイル単位キャッシュ + 関数単位 IR
   キャッシュ。依存キーには呼び出し先シグネチャ・import ハッシュ・コンパイラ
   バージョンを含める。Phase 3 で複数モジュール・依存グラフ管理・常駐化へ拡張する。
@@ -247,8 +252,8 @@ header.h
 - C インポートは C ABI の基本型宣言（short/ushort を含む）+ 複数段ポインタ + `struct`/`enum`/`typedef` +
   配列 + `double`/`uint`/`uint64`/`int64` + opaque コールバック（関数ポインタ → `*void`）のみ。
   クラス・テンプレート・COM・union・可変長配列・配列へのポインタ・Shrike 側からの間接関数呼び出しは未対応。
-- 多次元配列（`[2][3]int`）と `a[i][j]` は対応済み。配列の値渡し/戻り値、RAII、
-  構造体型をキャスト先に書くこと は未実装（Phase 2 の残り）。
+- 多次元配列（`[2][3]int`）と `a[i][j]` は対応済み。配列の値渡し/戻り値、
+  RAII（convention-based auto-drop のみ、move/copy 未対応）は未実装（Phase 2 の残り）。
 - 構造体の関数キャッシュキーには全構造体定義のシリアライズを含める
   （レイアウト変更時に呼び出し側の IR も無効化するため）。
 - 複数ファイルのモジュール化・ディスク上の永続モジュールは未着手（Phase 3）。

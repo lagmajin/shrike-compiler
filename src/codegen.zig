@@ -3,6 +3,7 @@ const ast = @import("ast.zig");
 const sema = @import("sema.zig");
 
 const VarInfo = struct { reg: []const u8, ty: ast.Ty };
+const DropEntry = struct { name: []const u8, reg: []const u8, ty: ast.Ty };
 const Val = struct { s: []const u8, ty: ast.Ty };
 const LoopCtx = struct { brk: []const u8, cont: []const u8 };
 
@@ -67,6 +68,8 @@ const Gen = struct {
   scopes: std.ArrayList(std.StringHashMap(VarInfo)),
   let_regs: std.AutoHashMap(usize, []const u8),
   let_n: usize = 0,
+  drop_scopes: std.ArrayList(std.ArrayList(DropEntry)),
+  moved: std.StringHashMap(void),
   sigs: *const std.StringHashMap(sema.FuncSig),
   structs: *const std.StringHashMap(sema.StructInfo),
   loops: std.ArrayList(LoopCtx),
@@ -84,6 +87,8 @@ const Gen = struct {
       .globals = std.ArrayList(u8).init(alloc),
       .scopes = std.ArrayList(std.StringHashMap(VarInfo)).init(alloc),
       .let_regs = std.AutoHashMap(usize, []const u8).init(alloc),
+      .drop_scopes = std.ArrayList(std.ArrayList(DropEntry)).init(alloc),
+      .moved = std.StringHashMap(void).init(alloc),
       .sigs = sigs,
       .structs = structs,
       .loops = std.ArrayList(LoopCtx).init(alloc),
@@ -213,12 +218,110 @@ const Gen = struct {
 
   fn pushScope(self: *Gen) !void {
     try self.scopes.append(std.StringHashMap(VarInfo).init(self.alloc));
+    try self.drop_scopes.append(std.ArrayList(DropEntry).init(self.alloc));
   }
 
   fn popScope(self: *Gen) void {
     _ = self.scopes.pop();
+    _ = self.drop_scopes.pop();
   }
 
+  fn isDroppable(self: *Gen, ty: ast.Ty) bool {
+    if (ty.ptr_depth != 0) return false;
+    if (ty.kind != .Struct) return false;
+    if (ty.name.len == 0) return false;
+    const drop_name = std.fmt.allocPrint(self.alloc, "drop_{s}", .{ty.name}) catch return false;
+    return self.sigs.contains(drop_name);
+  }
+
+  fn emitScopeDrops(self: *Gen) !void {
+    if (self.drop_scopes.items.len == 0) return;
+    const top = &self.drop_scopes.items[self.drop_scopes.items.len - 1];
+    var i = top.items.len;
+    while (i > 0) {
+      i -= 1;
+      const de = top.items[i];
+      if (self.moved.contains(de.name)) continue;
+      if (!self.isDroppable(de.ty)) continue;
+      const drop_name = try std.fmt.allocPrint(self.alloc, "drop_{s}", .{de.ty.name});
+      try self.emit("  call void @{s}(ptr {s})\n", .{ drop_name, de.reg });
+    }
+  }
+
+  fn collectMovedStmt(self: *Gen, s: *ast.Stmt) void {
+    switch (s.kind) {
+      .let, .assign, .expr_stmt => {
+        if (s.value) |v| self.collectMovedExpr(v);
+      },
+      .return_ => {
+        if (s.value) |v| self.collectMovedExpr(v);
+      },
+      .if_ => {
+        if (s.cond) |c| self.collectMovedExpr(c);
+        for (s.then.items) |st| self.collectMovedStmt(st);
+        if (s.else_body) |eb| for (eb.items) |st| self.collectMovedStmt(st);
+      },
+      .while_ => {
+        if (s.cond) |c| self.collectMovedExpr(c);
+        for (s.then.items) |st| self.collectMovedStmt(st);
+      },
+      .for_ => {
+        if (s.init_stmt) |i| self.collectMovedStmt(i);
+        if (s.cond) |c| self.collectMovedExpr(c);
+        for (s.then.items) |st| self.collectMovedStmt(st);
+        if (s.step_stmt) |st| self.collectMovedStmt(st);
+      },
+      else => {},
+    }
+  }
+
+  fn collectMovedExpr(self: *Gen, e: *ast.Expr) void {
+    switch (e.kind) {
+      .ident => { _ = self.moved.put(e.text, {}) catch {}; },
+      .unary => {
+        if (e.op != .addr) {
+          if (e.operand) |o| self.collectMovedExpr(o);
+        }
+      },
+      .binary => {},
+      .call => {
+        for (e.args.items) |a| self.collectMovedExpr(a);
+      },
+      .field_access => {
+        if (e.operand) |o| self.collectMovedExpr(o);
+      },
+      .index => {
+        if (e.operand) |o| self.collectMovedExpr(o);
+      },
+      .cast => {
+        if (e.operand) |o| self.collectMovedExpr(o);
+      },
+      .struct_lit => {
+        for (e.args.items) |a| self.collectMovedExpr(a);
+      },
+      .array_lit => {
+        for (e.args.items) |a| self.collectMovedExpr(a);
+      },
+      else => {},
+    }
+  }
+
+  fn emitAllScopeDrops(self: *Gen) !void {
+    var si = self.drop_scopes.items.len;
+    while (si > 0) {
+      si -= 1;
+      const top = &self.drop_scopes.items[si];
+      var i = top.items.len;
+      while (i > 0) {
+        i -= 1;
+        const de = top.items[i];
+        if (self.moved.contains(de.name)) continue;
+        if (!self.isDroppable(de.ty)) continue;
+        const drop_name = try std.fmt.allocPrint(self.alloc, "drop_{s}", .{de.ty.name});
+        try self.emit("  call void @{s}(ptr {s})\n", .{ drop_name, de.reg });
+      }
+    }
+  }
   fn findVar(self: *Gen, name: []const u8) ?VarInfo {
     var i = self.scopes.items.len;
     while (i > 0) {
@@ -239,6 +342,7 @@ const Gen = struct {
       if (self.terminated) return;
       try self.emitStmt(s);
     }
+    if (!self.terminated) try self.emitScopeDrops();
   }
 
   fn emitStmt(self: *Gen, s: *ast.Stmt) anyerror!void {
@@ -251,6 +355,10 @@ const Gen = struct {
           try std.fmt.allocPrint(self.alloc, "%v_{s}", .{s.name});
         try self.emit("  store {s} {s}, ptr {s}\n", .{ ty, v.s, reg });
         try self.defineVar(s.name, .{ .reg = reg, .ty = lty });
+        if (self.isDroppable(lty) and self.drop_scopes.items.len > 0) {
+          const top = &self.drop_scopes.items[self.drop_scopes.items.len - 1];
+          try top.append(.{ .name = s.name, .reg = reg, .ty = lty });
+        }
       },
       .assign => {
         if (s.target) |tgt| {
@@ -277,10 +385,14 @@ const Gen = struct {
         _ = try self.emitExpr(s.value.?);
       },
       .return_ => {
+        var ret_val: ?Val = null;
         if (s.value) |ve| {
-          const v = try self.emitExpr(ve);
-          const ty = try self.llTy(v.ty);
-          try self.emit("  ret {s} {s}\n", .{ ty, v.s });
+          ret_val = try self.emitExpr(ve);
+        }
+        try self.emitAllScopeDrops();
+        if (ret_val) |rv| {
+          const ty = try self.llTy(rv.ty);
+          try self.emit("  ret {s} {s}\n", .{ ty, rv.s });
         } else {
           try self.emit("  ret void\n", .{});
         }
@@ -353,6 +465,7 @@ const Gen = struct {
         if (!self.terminated) try self.emit("  br label %{s}\n", .{lcond});
         try self.emit("{s}:\n", .{lend});
         self.terminated = false;
+        try self.emitScopeDrops();
       },
       .break_ => {
         if (self.loops.items.len > 0) {
@@ -840,9 +953,13 @@ const Gen = struct {
           try arg_buf.writer().print("{s} {s}", .{ vt, v.s });
         }
         const t = try self.newTmp();
-        if (sig.retTy.kind == .Void) {
+        if (sig.retTy.kind == .Void and sig.retTy.ptr_depth == 0) {
           try self.emit("  call void @{s}({s})\n", .{ e.text, arg_buf.items });
           return .{ .s = "0", .ty = ast.tyVoid };
+        }
+        if (sig.retTy.kind == .Void and sig.retTy.ptr_depth > 0) {
+          try self.emit("  {s} = call ptr @{s}({s})\n", .{ t, e.text, arg_buf.items });
+          return .{ .s = t, .ty = sig.retTy };
         }
         const rt = try self.llTy(sig.retTy);
         try self.emit("  {s} = call {s} @{s}({s})\n", .{ t, rt, e.text, arg_buf.items });
@@ -884,6 +1001,8 @@ const Gen = struct {
     self.body.clearRetainingCapacity();
     self.scopes.clearRetainingCapacity();
     self.let_regs.clearRetainingCapacity();
+    self.drop_scopes.clearRetainingCapacity();
+    self.moved.clearRetainingCapacity();
     self.let_n = 0;
     self.tmp = 0;
     self.label = 0;
@@ -923,6 +1042,8 @@ const Gen = struct {
       try self.emit("  store {s} %p_{s}, ptr {s}\n", .{ pt, p.name, reg });
       try self.defineVar(p.name, .{ .reg = reg, .ty = p.ty });
     }
+
+    for (f.body.items) |st| self.collectMovedStmt(st);
 
     try self.collectLets(f.body.items, fnVars);
     try self.emitStmtList(f.body.items);

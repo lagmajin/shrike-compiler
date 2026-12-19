@@ -1,0 +1,12 @@
+import "cpp_dep/cppclass_bridge.h";
+
+fn main() -> int {
+  let w = Widget_create();
+  if (w == null) { return 1; }
+  Widget_set_value(w, 7);
+  print(Widget_get_value(w));
+  print(Widget_compute(w, 5));
+  print(Widget_version());
+  Widget_destroy(w);
+  return 0;
+}

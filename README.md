@@ -37,6 +37,11 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
   `struct` / `enum` / `typedef` / 関数宣言を抽出（不透明ハンドル `typedef struct X* H;` 対応）。
   関数ポインタは opaque な `*void` コールバックとして扱い、Shrike 側は `&fn` で関数アドレスを
   C へ渡せる（C 側が実プロトタイプで呼び出す）
+- C++ Importer（`--cpp`）: Clang を C++ モードで動かし、`class` 名と public メソッドを
+  `struct ClassName {}` + `extern fn ClassName_method(self: *ClassName, ...) -> ret` として
+  取り込める。private メンバ・テンプレートはスキップ（`tests/cppclass_demo.sk` → `7,12,42`）
+- RAII: `drop_T(p: *T)` convention で scope-based auto-drop（ブロック終了時に非 escaped な
+  ローカルを drop。move/copy 未対応、早期 return/break/continue は leak）
 - 共有ライブラリ: `export fn` で関数を DLL エクスポートし、`shrike build --shared` で
   `.dll` を生成、利用側は `extern fn` + `-l` でリンク可能
 - 制御構文（`if` / `else` / `while` / `for` / `return` / `break` / `continue`）
@@ -47,7 +52,7 @@ LLVM IR テキスト生成を実装し、生成した IR を clang (`zig cc`) �
 ## 非対応（Phase 1 の明示的な打ち切り）
 
 - 配列へのポインタ（`*[4]int`）、配列の値渡し/戻り値（要素ポインタは可）
-- 参照 / RAII
+- 参照 / RAII（auto-drop は convention-based、move/copy 未対応）
 - C ヘッダーの未対応構文（`union`・可変長引数など）
 - 自己参照構造体の値メンバ（再帰的な構造体はポインタ経由のみ未実装）
 - テンプレート / ジェネリクス
@@ -257,7 +262,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1
 実行・リンク・出力比較（27プログラム）、診断（7件）、関数単位差分コンパイル（4ケース）、
 C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依存無効化・stdint 到達性）、
 `shrike build` による vcpkg 風 C API ライブラリ・C++ ブリッジ・共有 DLL のビルド/実行、
-常駐モードまでを自動で検証する（計 60 チェック）。
+常駐モードまでを自動で検証する（計 63 チェック）。
 
 個別テスト:
 
@@ -281,6 +286,9 @@ C ヘッダー import キャッシュ、Clang Importer（キャッシュ・依�
 - `tests/for_loops.sk`: C 風 `for (init; cond; step)`、`continue` が step へ、`break`、`for(;;)` → 実行結果 `15,8,3,4`
 - `tests/block_scope.sk`: if/for/while/`{}` のレキシカルスコープ、shadowing、ブロック外参照診断
   → 実行結果 `1,2,1,1,2,0,1,2,99,5`
+- `tests/raii.sk`: `drop_T` convention による scope-based auto-drop → 実行結果 `closed,0`
+- `tests/cppclass_demo.sk` + `tests/cpp_dep/cppclass*.cpp`: Clang C++ Importer でクラスと
+  public メソッドを抽出し、`extern "C"` ブリッジ経由で呼び出し → 実行結果 `7,12,42`
 - `tests/bad_break.sk`: ループ外の `break` を診断
 - `tests/foreign_handle.sk`: Clang Importer で Vulkan 風の不透明ハンドル
   （`typedef struct VkHandle_T *VkHandle;`）を取り込み、生成・ハンドルID取得 → 実行結果 `7,1`

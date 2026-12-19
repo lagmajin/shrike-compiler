@@ -49,6 +49,9 @@ const Ctx = struct {
   header_abs: []const u8,
   last_file: []const u8 = "",
   last_is_header: bool = false,
+  current_class: []const u8 = "",
+  current_access: []const u8 = "public",
+  in_template: bool = false,
   marked_structs: std.StringHashMap(void),
   marked_enums: std.StringHashMap(void),
   mark_queue: std.ArrayList(MarkItem),
@@ -218,6 +221,9 @@ fn convertType(ctx: *Ctx, raw_in: []const u8, depth: usize) !?[]const u8 {
   } else if (ctx.typedefs.get(s)) |td_raw| {
     const converted = try convertType(ctx, td_raw, depth + 1) orelse return null;
     base = converted;
+  } else if (ctx.records.contains(s)) {
+    base = try ctx.alloc.dupe(u8, s);
+    ctx.markType(false, base);
   } else if (std.mem.eql(u8, s, "int") or std.mem.eql(u8, s, "signed int") or
     std.mem.eql(u8, s, "signed") or std.mem.eql(u8, s, "long"))
   {
@@ -331,6 +337,111 @@ fn collectDecl(ctx: *Ctx, node: std.json.Value) anyerror!void {
         if (getArr(obj, "inner")) |inner| {
           for (inner) |child| try collectDecl(ctx, child);
         }
+        return;
+      }
+      if (std.mem.eql(u8, kind, "ClassTemplateDecl")) {
+        const saved_template = ctx.in_template;
+        ctx.in_template = true;
+        if (getArr(obj, "inner")) |inner| {
+          for (inner) |child| try collectDecl(ctx, child);
+        }
+        ctx.in_template = saved_template;
+        return;
+      }
+      if (std.mem.eql(u8, kind, "CXXRecordDecl")) {
+        if (ctx.in_template) return;
+        const name = getStr(obj, "name") orelse return;
+        if (name.len == 0 or std.mem.startsWith(u8, name, "__")) return;
+        const is_implicit = getBool(obj, "isImplicit");
+        if (is_implicit) return;
+        const tag = if (getStr(obj, "tagUsed")) |t| t else "class";
+        const complete = getBool(obj, "completeDefinition");
+        const saved_class = ctx.current_class;
+        const saved_access = ctx.current_access;
+        ctx.current_class = name;
+        ctx.current_access = if (std.mem.eql(u8, tag, "struct")) "public" else "private";
+        const gop = try ctx.records.getOrPut(name);
+        if (!gop.found_existing) {
+          gop.value_ptr.* = .{
+            .name = name,
+            .complete = complete,
+            .is_union = false,
+            .in_header = ctx.last_is_header,
+            .fields = std.ArrayList(RawField).init(ctx.alloc),
+          };
+          try ctx.type_order.append(.{ .is_enum = false, .name = name });
+        } else if (complete and !gop.value_ptr.complete) {
+          gop.value_ptr.complete = complete;
+          gop.value_ptr.in_header = gop.value_ptr.in_header or ctx.last_is_header;
+        }
+        if (getArr(obj, "inner")) |inner| {
+          for (inner) |child| try collectDecl(ctx, child);
+        }
+        ctx.current_class = saved_class;
+        ctx.current_access = saved_access;
+        return;
+      }
+      if (std.mem.eql(u8, kind, "AccessSpecDecl")) {
+        if (getStr(obj, "access")) |a| ctx.current_access = a;
+        return;
+      }
+      if (std.mem.eql(u8, kind, "CXXMethodDecl")) {
+        if (ctx.in_template) return;
+        if (ctx.current_class.len == 0) return;
+        if (!std.mem.eql(u8, ctx.current_access, "public")) return;
+        const is_implicit = getBool(obj, "isImplicit");
+        if (is_implicit) return;
+        const is_static = if (getStr(obj, "storageClass")) |sc| std.mem.eql(u8, sc, "static") else false;
+        const is_ctor = std.mem.eql(u8, kind, "CXXConstructorDecl");
+        const is_dtor = std.mem.eql(u8, kind, "CXXDestructorDecl");
+        var method_name: []const u8 = getStr(obj, "name") orelse "";
+        if (method_name.len == 0) return;
+        if (is_ctor) method_name = "ctor";
+        if (is_dtor) method_name = "dtor";
+        const type_obj = getObj(obj, "type") orelse return;
+        const qual = getStr(type_obj, "qualType") orelse return;
+        const variadic = std.mem.indexOf(u8, qual, "...") != null;
+        var ret_raw: []const u8 = "";
+        if (std.mem.indexOfScalar(u8, qual, '(')) |lp| {
+          ret_raw = std.mem.trim(u8, qual[0..lp], " ");
+        } else {
+          ret_raw = qual;
+        }
+        if (is_ctor or is_dtor) ret_raw = "void";
+        var params = std.ArrayList(RawParam).init(ctx.alloc);
+        if (getArr(obj, "inner")) |inner| {
+          for (inner) |child| {
+            switch (child) {
+              .object => |cobj| {
+                const ck = getStr(cobj, "kind") orelse continue;
+                if (!std.mem.eql(u8, ck, "ParmVarDecl")) continue;
+                const pname = getStr(cobj, "name") orelse "";
+                var praw: []const u8 = "";
+                if (getObj(cobj, "type")) |t| {
+                  praw = getStr(t, "qualType") orelse "";
+                }
+                try params.append(.{ .name = pname, .raw = praw });
+              },
+              else => {},
+            }
+          }
+        }
+        if (!is_static) {
+          const self_param = RawParam{ .name = "self", .raw = try std.fmt.allocPrint(ctx.alloc, "{s} *", .{ctx.current_class}) };
+          var new_params = std.ArrayList(RawParam).init(ctx.alloc);
+          try new_params.append(self_param);
+          for (params.items) |p| try new_params.append(p);
+          params = new_params;
+        }
+        const flat_name = try std.fmt.allocPrint(ctx.alloc, "{s}_{s}", .{ ctx.current_class, method_name });
+        try ctx.funcs.append(.{
+          .name = flat_name,
+          .ret_raw = ret_raw,
+          .params = params,
+          .variadic = variadic,
+          .is_static = is_static,
+          .in_header = ctx.last_is_header,
+        });
         return;
       }
       if (std.mem.eql(u8, kind, "TypedefDecl")) {
@@ -561,10 +672,12 @@ pub fn importHeaderClang(
   cache_dir: []const u8,
   cc_cmd: []const []const u8,
   include_dirs: []const []const u8,
+  cpp: bool,
 ) !cppimport.ImportResult {
-  const version = "shrike-clangimport-v6";
+  const version = "shrike-clangimport-v8";
   var hasher = std.crypto.hash.sha2.Sha256.init(.{});
   hasher.update(version);
+  hasher.update(if (cpp) "cpp" else "c");
   hasher.update(header_text);
   for (include_dirs) |dir| {
     hasher.update("\x00-I\x00");
@@ -596,8 +709,11 @@ pub fn importHeaderClang(
   try argv.append("-fsyntax-only");
   try argv.append("-Xclang");
   try argv.append("-ast-dump=json");
+  if (cpp) {
+    try argv.append("-std=c++17");
+  }
   try argv.append("-x");
-  try argv.append("c");
+  try argv.append(if (cpp) "c++" else "c");
   for (include_dirs) |dir| {
     try argv.append("-I");
     try argv.append(dir);

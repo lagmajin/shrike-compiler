@@ -75,6 +75,7 @@ Invoke-ProgramTest "loop_control" "tests\loop_control.sk" "12`n6`n6"
 Invoke-ProgramTest "argc_argv" "tests\argc_argv.sk" "1"
 Invoke-ProgramTest "for_loops" "tests\for_loops.sk" "15`n8`n3`n4"
 Invoke-ProgramTest "block_scope" "tests\block_scope.sk" "1`n2`n1`n1`n2`n0`n1`n2`n99`n5"
+Invoke-ProgramTest "raii" "tests\raii.sk" "closed`n0"
 Invoke-ProgramTest "pointers" "tests\pointers.sk" "42`n43"
 Invoke-ProgramTest "ptr_arith" "tests\ptr_arith.sk" "10`n30`n20`n40`n10`n40"
 Invoke-ProgramTest "ptr_index" "tests\ptr_index.sk" "10`n30`n20`n99"
@@ -309,6 +310,39 @@ if (-not $nmOk) {
     }
   } else {
     Fail "nicemath C++ bridge" "compile failed"
+  }
+}
+
+# Real C++ class via Clang C++ importer (--cpp): extract class + public methods, bridge with malloc/placement-new
+$ccLib = Join-Path $build "cppclass_bridge.a"
+$ccO1 = Join-Path $build "cppclass.o"
+$ccO2 = Join-Path $build "cppclass_bridge.o"
+& $zig c++ -std=c++17 -fno-exceptions -fno-rtti -c (Join-Path $root "tests\cpp_dep\cppclass.cpp") -I (Join-Path $root "tests\cpp_dep") -o $ccO1 2>$null | Out-Null
+$ccOk = $LASTEXITCODE -eq 0
+if ($ccOk) {
+  & $zig c++ -std=c++17 -fno-exceptions -fno-rtti -c (Join-Path $root "tests\cpp_dep\cppclass_bridge.cpp") -I (Join-Path $root "tests\cpp_dep") -o $ccO2 2>$null | Out-Null
+  $ccOk = $LASTEXITCODE -eq 0
+}
+if ($ccOk) {
+  & $zig ar rcs $ccLib $ccO1 $ccO2 2>$null | Out-Null
+  $ccOk = $LASTEXITCODE -eq 0
+}
+if (-not $ccOk) {
+  Fail "C++ class (clang --cpp)" "bridge build failed"
+} else {
+  $ccll = Join-Path $build "cppclass_demo.ll"
+  $ccexe = Join-Path $build "cppclass_demo.exe"
+  & $shrike "tests\cppclass_demo.sk" -o $ccll --cache $clangCache --clang $zig --cpp 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    & $zig cc $ccll $ccLib -o $ccexe 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+      $actual = (@(& $ccexe) -join "`n").Trim()
+      if ($actual -eq "7`n12`n42") { Pass "C++ class (clang --cpp)" } else { Fail "C++ class (clang --cpp)" "actual=[$actual]" }
+    } else {
+      Fail "C++ class (clang --cpp)" "link failed"
+    }
+  } else {
+    Fail "C++ class (clang --cpp)" "compile failed"
   }
 }
 

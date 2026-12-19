@@ -144,6 +144,9 @@ primary    := INT | FLOAT | DOUBLE | BOOL | CHAR | STRING | "null" | IDENT | IDE
 見つからなければ `-I`/`--include` で指定したディレクトリを順に探索する。
 `--clang <zig-or-clang>` を指定すると、軽量スキャナの代わりに Clang の
 JSON AST を使って解析する（不透明ハンドル `typedef struct X_T* X;` 等に対応）。
+`--cpp` を付けると Clang を C++ モードで動かし、`class` 名と public メソッドを
+`struct ClassName {}` + `extern fn ClassName_method(self: *ClassName, ...) -> ret`
+として取り込める（private メンバ・テンプレートはスキップ）。
 
 `extern fn` 宣言は外部 C ABI の関数を宣言する（本体なし）。
 `shrike import <header.h> [-I dir]...` でバインディングファイルだけを生成することもできる。
@@ -162,6 +165,9 @@ Shrike モジュール: `import "lib.sk";` で別の `.sk` モジュールの関
 無い入力でも DLL としてリンクする。利用側は `extern fn` でシグネチャを宣言し、
 `shrike build ... -L <dir> -l <name>` で DLL（またはインポートライブラリ）を
 リンクする。実行時は DLL を実行ファイルと同じディレクトリか `PATH` に置く。
+
+RAII: `drop_T(p: *T)` convention で scope-based auto-drop。ブロック終了時に
+非 escaped なローカルを drop する。move/copy 未対応、早期 return/break/continue は leak。
 
 - C の `int` / `float` / `char` / `void` と、その単一レベルポインタ（`int*` → `*int`、
   `const` 修飾子は無視）に対応（プロトタイプ段階）。ポインタ戻り値も対応。

@@ -1,0 +1,21 @@
+import "stdlib.sk";
+
+fn main(argc: int, argv: **char) -> int {
+  if (argc < 2) {
+    puts("usage: cat <file>");
+    return 1;
+  }
+  let f = fopen(argv[1], "r");
+  if (f == null) {
+    puts("cannot open file");
+    return 1;
+  }
+  let buf = malloc(4096);
+  let n = fread(buf, 1, 4095, f);
+  let s = (*char)buf;
+  s[(int)n] = (char)0;
+  puts(s);
+  free(buf);
+  fclose(f);
+  return 0;
+}

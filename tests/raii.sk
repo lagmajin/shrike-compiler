@@ -1,0 +1,24 @@
+struct File { handle: *void; }
+
+extern fn fopen(path: *char, mode: *char) -> *void;
+extern fn fclose(f: *void) -> int;
+extern fn puts(s: *char) -> int;
+
+fn drop_File(f: *File) {
+  if (f.handle != null) {
+    fclose(f.handle);
+    puts("closed");
+  }
+}
+
+fn use_file(path: *char) -> int {
+  let f = File { handle: fopen(path, "r") };
+  if (f.handle == null) { return 1; }
+  return 0;
+}
+
+fn main() -> int {
+  let r = use_file("tests/testdata/hello.txt");
+  print(r);
+  return 0;
+}
