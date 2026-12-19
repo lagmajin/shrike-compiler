@@ -9,7 +9,7 @@ const clangimport = @import("clangimport.zig");
 const bridgegen = @import("bridgegen.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.44.0";
+const COMPILER_VERSION = "shrike-0.45.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {
@@ -226,15 +226,42 @@ fn linkMsvc(alloc: std.mem.Allocator, ir_paths: []const []const u8, out_path: []
   try w.print("if errorlevel 1 exit /b 1\r\n", .{});
 
   var objs = std.ArrayList([]const u8).init(alloc);
+  var obj_hits: usize = 0;
+  var obj_misses: usize = 0;
   for (ir_paths) |irp| {
-    const obj = if (std.mem.endsWith(u8, irp, ".ll"))
-      try std.fmt.allocPrint(alloc, "{s}.obj", .{irp[0 .. irp.len - 3]})
-    else
-      try std.fmt.allocPrint(alloc, "{s}.obj", .{irp});
+    // Content-addressed object cache (Phase 3 .o cache + resident cache):
+    // hash the LLVM IR bytes, keep the assembled .obj in the shared cache
+    // dir, and skip clang -c when an identical obj already exists.
+    const ir_bytes = std.fs.cwd().readFileAlloc(alloc, irp, 64 * 1024 * 1024) catch |e| {
+      std.debug.print("error: cannot read IR '{s}': {s}\n", .{ irp, @errorName(e) });
+      return false;
+    };
+    var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+    hasher.update(ir_bytes);
+    var digest: [32]u8 = undefined;
+    hasher.final(&digest);
+    const hex = std.fmt.bytesToHex(digest, .lower);
+    const hex_str = try alloc.dupe(u8, &hex);
+    const obj = try std.fmt.allocPrint(alloc, "{s}/obj-{s}.obj", .{ cache_dir, hex_str });
     try objs.append(obj);
-    try w.print("\"{s}\" --target=x86_64-pc-windows-msvc -c \"{s}\" -o \"{s}\"\r\n", .{ clang, irp, obj });
-    try w.print("if errorlevel 1 exit /b 1\r\n", .{});
+
+    const cached = blk: {
+      if (std.fs.path.isAbsolute(obj)) {
+        std.fs.accessAbsolute(obj, .{}) catch break :blk false;
+      } else {
+        std.fs.cwd().access(obj, .{}) catch break :blk false;
+      }
+      break :blk true;
+    };
+    if (cached) {
+      obj_hits += 1;
+    } else {
+      obj_misses += 1;
+      try w.print("\"{s}\" --target=x86_64-pc-windows-msvc -c \"{s}\" -o \"{s}\"\r\n", .{ clang, irp, obj });
+      try w.print("if errorlevel 1 exit /b 1\r\n", .{});
+    }
   }
+  std.debug.print("obj-cache: {d} hit, {d} miss\n", .{ obj_hits, obj_misses });
 
   if (shared) {
     try w.print("lld-link /DLL /OUT:\"{s}\"", .{out_path});
