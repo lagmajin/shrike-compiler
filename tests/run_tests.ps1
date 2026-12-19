@@ -399,6 +399,18 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $cpExe)) {
   if ($actual -eq "copied" -and (Test-Path $dst)) { Pass "stdlib cp demo" } else { Fail "stdlib cp demo" "actual=[$actual]" }
 }
 
+# stdlib demo: wc (line counter) using malloc/free/fopen/fread via a Shrike module
+$wcExe = Join-Path $build "wc_demo.exe"
+$wcCache = Join-Path $build "wc_demo_cache"
+if (Test-Path $wcCache) { Remove-Item -Recurse -Force $wcCache }
+$wcErr = (& $shrike build "tests\wc.sk" -o $wcExe --clang $zig --cache $wcCache 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $wcExe)) {
+  Fail "stdlib wc demo" "build failed: $wcErr"
+} else {
+  $actual = (@(& $wcExe (Join-Path $root "tests\testdata\hello.txt")) -join "`n").Trim()
+  if ($actual -eq "1") { Pass "stdlib wc demo" } else { Fail "stdlib wc demo" "actual=[$actual]" }
+}
+
 # Unsupported C type must be diagnosed, not miscompiled
 $badErr = (& $shrike import "tests\cpp_dep\bad_union.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
 if ($LASTEXITCODE -ne 0 -and $badErr -match "union") {
