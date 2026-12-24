@@ -1,0 +1,16 @@
+// Definite-assignment + null-guard positive case:
+// valueless let is assigned before use; a null pointer is only dereferenced
+// after an explicit guard / address-of escape.
+fn main() -> int {
+  let r: int;
+  r = 42;
+  print(r);
+
+  let p: *int = null;
+  let x = 7;
+  p = &x;
+  if (p != null) {
+    print(*p);
+  }
+  return 0;
+}

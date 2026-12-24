@@ -56,6 +56,7 @@ $fastmathC = Join-Path $root "tests\cpp_dep\fastmath.c"
 
 Invoke-ProgramTest "sample" "tests\sample.sk" "42`n0`n1`n2`n1"
 Invoke-ProgramTest "linked_list" "tests\linked_list.sk" "3`n60`n30`n2`n30`n2"
+Invoke-ProgramTest "defassign" "tests\defassign.sk" "42`n7"
 Invoke-ProgramTest "float" "tests\float.sk" "3.750000`n1`n1"
 Invoke-ProgramTest "double" "tests\double.sk" "2.000000`n1`n-2.500000`n0.000000"
 Invoke-ProgramTest "foreign_double" "tests\foreign_double.sk" "7.000000" $fastmathC
@@ -97,6 +98,9 @@ Test-Diagnostic "bad_enum" "tests\bad_enum.sk" "unknown enumerator"
 Test-Diagnostic "bad_null" "tests\bad_null.sk" "let type mismatch"
 Test-Diagnostic "bad_break" "tests\bad_break.sk" "break/continue outside loop"
 Test-Diagnostic "bad_block_scope" "tests\bad_block_scope.sk" "undefined variable"
+Test-Diagnostic "bad_uninit" "tests\bad_uninit.sk" "use of uninitialized variable"
+Test-Diagnostic "bad_bounds" "tests\bad_bounds.sk" "array index out of bounds"
+Test-Diagnostic "bad_nullderef" "tests\bad_nullderef.sk" "dereference of possibly-null pointer"
 
 # Incremental function cache behavior
 $incCache = Join-Path $build "inccache"

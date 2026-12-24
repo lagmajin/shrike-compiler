@@ -1,0 +1,5 @@
+fn main() -> int {
+  let a: [4]int = [1, 2, 3, 4];
+  print(a[9]);
+  return 0;
+}
