@@ -365,12 +365,14 @@ const Gen = struct {
   fn emitStmt(self: *Gen, s: *ast.Stmt) anyerror!void {
     switch (s.kind) {
       .let => {
-        const v = try self.emitExpr(s.value.?);
-        const lty = s.ty orelse v.ty;
-        const ty = try self.llTy(lty);
         const reg = self.let_regs.get(@intFromPtr(s)) orelse
           try std.fmt.allocPrint(self.alloc, "%v_{s}", .{s.name});
-        try self.emit("  store {s} {s}, ptr {s}\n", .{ ty, v.s, reg });
+        const lty = s.ty orelse ast.tyInt;
+        if (s.value) |val| {
+          const v = try self.emitExpr(val);
+          const ty = try self.llTy(lty);
+          try self.emit("  store {s} {s}, ptr {s}\n", .{ ty, v.s, reg });
+        }
         try self.defineVar(s.name, .{ .reg = reg, .ty = lty });
         if (self.isDroppable(lty) and self.drop_scopes.items.len > 0) {
           const top = &self.drop_scopes.items[self.drop_scopes.items.len - 1];

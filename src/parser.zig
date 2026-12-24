@@ -452,6 +452,13 @@ pub const Parser = struct {
         };
       }
       if (!self.eatKind(.assign)) {
+        // Valueless declaration: `let x: Type;` (definite assignment checked
+        // by sema). Requires an explicit type annotation and a semicolon.
+        if (type_ann != null and self.eatKind(.semicolon)) {
+          const s = try self.mkStmt(.{ .kind = .let, .name = name, .ty = type_ann });
+          try stmts.append(s);
+          return;
+        }
         self.err("expected '=' in let");
         return;
       }

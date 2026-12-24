@@ -76,8 +76,10 @@ fn writeStmt(alloc: std.mem.Allocator, s: *const ast.Stmt, out: *std.ArrayList(u
     .let => {
       try w.print("let {s}", .{s.name});
       if (s.ty) |t| try w.print(":{s}", .{try ast.tyName(alloc, t)});
-      try out.append('=');
-      try writeExpr(alloc, s.value.?, out);
+      if (s.value) |v| {
+        try out.append('=');
+        try writeExpr(alloc, v, out);
+      }
       try out.append(';');
     },
     .assign => {

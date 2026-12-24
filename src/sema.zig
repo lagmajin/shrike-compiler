@@ -108,6 +108,16 @@ const Analyzer = struct {
   errors: *std.ArrayList([]const u8),
   curFn: *const ast.Function,
   loop_depth: usize = 0,
+  uninit: std.StringHashMap(void),
+  null_vars: std.StringHashMap(void),
+
+  fn markNull(self: *Analyzer, name: []const u8, is_null: bool) void {
+    if (is_null) {
+      self.null_vars.put(name, {}) catch {};
+    } else {
+      _ = self.null_vars.remove(name);
+    }
+  }
 
   fn err(self: *Analyzer, msg: []const u8) void {
     self.errors.append(msg) catch {};
@@ -173,7 +183,10 @@ const Analyzer = struct {
       .string_lit => return .{ .kind = .Char, .ptr_depth = 1 },
       .null_lit => return .{ .kind = .NullPtr },
       .ident => {
-        if (self.lookupVar(e.text)) |t| return t;
+        if (self.lookupVar(e.text)) |t| {
+          if (self.uninit.contains(e.text)) self.err("use of uninitialized variable");
+          return t;
+        }
          if (self.consts.get(e.text)) |cd| return cd.ty;
         self.err("undefined variable");
         return ast.tyInt;
@@ -181,6 +194,10 @@ const Analyzer = struct {
       .unary => {
         if (e.op == .addr) {
           const op = e.operand.?;
+          // If a local's address escapes (e.g. passed to a C output parameter
+          // like fm_set_ptr(&p, ...)), it may be mutated through that pointer;
+          // drop any definite-null tracking so later derefs are not false positives.
+          if (op.kind == .ident) _ = self.null_vars.remove(op.text);
           const ok = op.kind == .ident or op.kind == .field_access or op.kind == .index or
             (op.kind == .unary and op.op == .deref);
           if (!ok) {
@@ -202,6 +219,9 @@ const Analyzer = struct {
         }
         if (e.op == .deref) {
           const t = try self.checkExpr(e.operand.?);
+          if (e.operand.?.kind == .ident and self.null_vars.contains(e.operand.?.text)) {
+            self.err("dereference of possibly-null pointer");
+          }
           const elem = ast.elemTy(t) orelse {
             self.err("cannot dereference non-pointer type");
             return ast.tyInt;
@@ -272,6 +292,15 @@ const Analyzer = struct {
             return lt;
           },
           .eq, .ne => {
+            // Null-check refinement: comparing a pointer to null means the
+            // programmer handles null; stop treating it as definitely-null so
+            // a later deref after an explicit guard is not warned.
+            if (e.lhs.?.kind == .ident and e.rhs.?.kind == .null_lit) {
+              _ = self.null_vars.remove(e.lhs.?.text);
+            }
+            if (e.rhs.?.kind == .ident and e.lhs.?.kind == .null_lit) {
+              _ = self.null_vars.remove(e.rhs.?.text);
+            }
             const null_cmp = (lt.kind == .NullPtr and (ast.isPtr(rt) or rt.kind == .NullPtr)) or
               (rt.kind == .NullPtr and (ast.isPtr(lt) or lt.kind == .NullPtr));
             if (!lt.eql(rt) and !null_cmp) {
@@ -381,6 +410,9 @@ const Analyzer = struct {
       },
       .index => {
         const bt = try self.checkExpr(e.operand.?);
+        if (e.operand.?.kind == .ident and self.null_vars.contains(e.operand.?.text)) {
+          self.err("dereference of possibly-null pointer");
+        }
         const et = if (bt.kind == .Array) bt.elemOf() else if (bt.ptr_depth > 0 and
           !(bt.kind == .Void and bt.ptr_depth == 1)) ast.elemTy(bt) else null;
         const et2 = et orelse {
@@ -389,6 +421,12 @@ const Analyzer = struct {
         };
         const it = try self.checkExpr(e.rhs.?);
         if (it.kind != .Int) self.err("array index must be int");
+        if (bt.kind == .Array and bt.ptr_depth == 0 and e.rhs.?.kind == .int_lit) {
+          const idx = e.rhs.?.ival;
+          if (idx < 0 or idx >= @as(i64, @intCast(bt.array_len))) {
+            self.err("array index out of bounds");
+          }
+        }
         return et2;
       },
       .cast => {
@@ -411,6 +449,9 @@ const Analyzer = struct {
           }
         }
         const bt = try self.checkExpr(e.operand.?);
+        if (e.operand.?.kind == .ident and self.null_vars.contains(e.operand.?.text)) {
+          self.err("dereference of possibly-null pointer");
+        }
         var sname: []const u8 = "";
         if (bt.kind == .Struct and bt.ptr_depth <= 1) {
           sname = bt.name;
@@ -443,16 +484,33 @@ const Analyzer = struct {
     switch (s.kind) {
       .let => {
         var var_ty: ast.Ty = undefined;
-        if (s.ty) |ann| {
-          const vt = try self.checkExprExpected(s.value.?, ann);
-          if (!typesAssignable(ann, vt)) self.err("let type mismatch");
-          var_ty = ann;
+        if (s.value) |val| {
+          if (s.ty) |ann| {
+            const vt = try self.checkExprExpected(val, ann);
+            if (!typesAssignable(ann, vt)) self.err("let type mismatch");
+            var_ty = ann;
+          } else {
+            var_ty = try self.checkExpr(val);
+          }
         } else {
-          var_ty = try self.checkExpr(s.value.?);
+          // Valueless declaration `let x: T;`: requires an explicit type and
+          // starts definitely-uninitialized until a later assignment.
+          if (s.ty) |ann| {
+            var_ty = ann;
+          } else {
+            self.err("let without initializer requires a type annotation");
+            var_ty = ast.tyInt;
+          }
         }
         s.ty = var_ty;
         if (self.inCurrentScope(s.name)) self.err("redefinition of variable");
         try self.defineVar(s.name, var_ty);
+        if (s.value) |val| {
+          _ = self.uninit.remove(s.name);
+          self.markNull(s.name, val.kind == .null_lit);
+        } else {
+          try self.uninit.put(s.name, {});
+        }
       },
       .assign => {
         if (s.target) |tgt| {
@@ -471,6 +529,8 @@ const Analyzer = struct {
         };
         const t = try self.checkExprExpected(s.value.?, vt);
         if (!typesAssignable(vt, t)) self.err("assignment type mismatch");
+        _ = self.uninit.remove(s.name);
+        self.markNull(s.name, s.value.?.kind == .null_lit);
       },
       .if_ => {
         const ct = try self.checkExpr(s.cond.?);
@@ -586,7 +646,7 @@ pub fn analyze(
     validateType(cd.ty, &structs, &errors);
     var dummyFn = ast.Function{ .name = "", .params = std.ArrayList(ast.Param).init(alloc), .body = std.ArrayList(*ast.Stmt).init(alloc), .retTy = ast.tyInt, .is_extern = false, .is_export = false };
     var vars = std.StringHashMap(ast.Ty).init(alloc);
-    var a = Analyzer{ .alloc = alloc, .structs = &structs, .enums = &enums, .sigs = &sigs, .errors = &errors, .scopes = std.ArrayList(std.StringHashMap(ast.Ty)).init(alloc), .consts = &consts, .vars = &vars, .curFn = &dummyFn };
+    var a = Analyzer{ .alloc = alloc, .structs = &structs, .enums = &enums, .sigs = &sigs, .errors = &errors, .scopes = std.ArrayList(std.StringHashMap(ast.Ty)).init(alloc), .consts = &consts, .vars = &vars, .curFn = &dummyFn, .uninit = std.StringHashMap(void).init(alloc), .null_vars = std.StringHashMap(void).init(alloc) };
     var base = std.StringHashMap(ast.Ty).init(alloc);
     var cit = consts.iterator();
     while (cit.next()) |e| try base.put(e.key_ptr.*, e.value_ptr.*.ty);
@@ -614,6 +674,8 @@ pub fn analyze(
       .scopes = scopes,
       .errors = &errors,
       .curFn = f,
+      .uninit = std.StringHashMap(void).init(alloc),
+      .null_vars = std.StringHashMap(void).init(alloc),
     };
     if (!f.is_extern) try a.checkStmtList(f.body.items);
     try fnVars.append(vars);
