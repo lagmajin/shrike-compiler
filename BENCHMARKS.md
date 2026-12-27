@@ -66,6 +66,50 @@ Debug ビルドかつ単一ファイルの小規模プログラムなので絶�
 
 計測コマンド（再現用）: `tests/bench.ps1` を参照。
 
+## 実測 (2026-12-27, v0.47.0, Debug ビルド)
+
+対象・環境は前回と同一 (`tests/sample.sk`, 関数 2 個・約 20 行、Windows x86-64,
+Zig 0.14.1, `tests/bench.ps1`, N=50)。前回からの機能追加: transitive `.sk`
+モジュール import とモジュール hash v2、`--msvc`/lld-link 経路の
+コンテンツアドレス `.obj` キャッシュ（リザデント共有 cache）、メモリ安全性
+診断（未初期化・配列境界・null 追跡）。小規模サンプルではこれらによる
+常駐/ウォーム経路の顕著な速度変化はなし。
+
+| 項目 | 値 |
+|---|---:|
+| Cold Build（キャッシュなし、`--time` total） | 1.380 ms |
+| 　lex / parse / imports / sema / codegen / cache | 21 / 68 / 2 / 49 / 687 / 97 us |
+| 　関数キャッシュ / モジュールキャッシュ | 0 hit, 2 miss / miss |
+| Warm Build（別プロセス起動 × 50） | 298 ms 合計 / 5.96 ms 平均 |
+| Warm Build（常駐 `shrike serve` × 50） | 68 ms 合計 / 1.36 ms 平均 |
+| `zig cc`（`tests/bench.c` → exe、キャッシュなし × 50） | 5403 ms 合計 / 108.06 ms 平均 |
+| Incremental（関数 1 個変更・別プロセス、新規 cache dir） | 52 ms（壁時計・ノイズ大、下記注意） |
+
+比率:
+
+- serve 常駐は別プロセス方式より約 **4.4 倍**高速（5.96 / 1.36 ms）。
+- ウォーム状態の Shrike（IR 生成まで）は、外部 `zig cc` のフル C コンパイル＋
+  リンク平均 108 ms に対し、別プロセスで約 18 分の 1、常駐で約 79 分の 1。
+
+注意点（前回からの補足）:
+
+- Shrike 側の数値は IR 出力とキャッシュ参照まで。実 exe 化には外部ツール
+  （`zig cc` または `--msvc` の clang `-c` + lld-link）が必要で、ネイティブ
+  コード生成・CRT/SDK リンクのコストは別途（`zig cc` 単発 ~108 ms と同程度）。
+  obj キャッシュは `--msvc` 経路で 2 回目以降の clang アセンブルを省略する
+  （機能検証: 新規 cache で `0 hit, 2 miss` → 再ビルドで `2 hit, 0 miss`、
+  exe 実行は `42 0 1 2 1`）。ただしこの harness は msvc/lld 経路の時間は未計測。
+- Incremental の 52 ms は cache dir を毎回新規にした最初の変更ビルドで、
+  プロセス起動・初回 codegen・キャッシュ書込・OS/Defender ノイズを含む。
+  前回報告のウォーム状態 5〜8 ms とは測定条件が異なり、フルビルドが C++ の
+  それより遥かに重いという主張をするための値ではない。構造的な増分利益は
+  fn-cache（変更関数のみ miss、他は hit）と transitive モジュール hash にある。
+- 相変わらず Debug ビルド・単一/小規模プログラム・単一マシンの予備計測。
+  Release ビルドと大規模・他モジュール構成、MSVC/Clang-cl 実ヘッダ import 込み
+  の比較は引き続き未実施（Phase 4 実ヘッダ接続後の再計測課題）。
+
+計測コマンド（再現用）: `tests/bench.ps1`。
+
 ## コンパイル内訳 (`--time` 出力例)
 
 `tests/sample.sk` 初回 (キャッシュなし、Debug ビルド):
