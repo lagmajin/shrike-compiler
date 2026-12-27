@@ -9,7 +9,7 @@ const clangimport = @import("clangimport.zig");
 const bridgegen = @import("bridgegen.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.46.0";
+const COMPILER_VERSION = "shrike-0.47.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {
@@ -96,7 +96,7 @@ fn runBuild(
   }
 
   if (msvc) {
-    return linkMsvc(alloc, ir_paths.items, out_path, cache_dir, shared);
+    return linkMsvc(alloc, ir_paths.items, out_path, cache_dir, shared, lib_dirs, libs);
   }
 
   var driver: []const u8 = "zig";
@@ -212,7 +212,7 @@ fn findClang(alloc: std.mem.Allocator) []const u8 {
   return "clang";
 }
 
-fn linkMsvc(alloc: std.mem.Allocator, ir_paths: []const []const u8, out_path: []const u8, cache_dir: []const u8, shared: bool) !bool {
+fn linkMsvc(alloc: std.mem.Allocator, ir_paths: []const []const u8, out_path: []const u8, cache_dir: []const u8, shared: bool, lib_dirs: []const []const u8, libs: []const []const u8) !bool {
   const vcvars = findVcvars(alloc) orelse {
     std.debug.print("error: vcvars64.bat not found (set VCVARS64 env)\n", .{});
     return false;
@@ -269,7 +269,18 @@ fn linkMsvc(alloc: std.mem.Allocator, ir_paths: []const []const u8, out_path: []
     try w.print("lld-link /SUBSYSTEM:CONSOLE /OUT:\"{s}\"", .{out_path});
   }
   for (objs.items) |o| try w.print(" \"{s}\"", .{o});
-  try w.print(" libcmt.lib kernel32.lib\r\n", .{});
+  for (lib_dirs) |d| try w.print(" /LIBPATH:\"{s}\"", .{d});
+  try w.print(" libcmt.lib kernel32.lib", .{});
+  // Extra system/import libraries (Phase 4): e.g. -l ole32 -l d3d12 -l dxgi
+  // for COM / DirectX, or -l vulkan-1. Names are passed to lld-link as <name>.lib.
+  for (libs) |l| {
+    if (std.mem.endsWith(u8, l, ".lib")) {
+      try w.print(" {s}", .{l});
+    } else {
+      try w.print(" {s}.lib", .{l});
+    }
+  }
+  try w.print("\r\n", .{});
   try w.print("if errorlevel 1 exit /b 1\r\n", .{});
 
   const bat_path = try std.fmt.allocPrint(alloc, "{s}/msvc_link.bat", .{cache_dir});
