@@ -110,6 +110,45 @@ Zig 0.14.1, `tests/bench.ps1`, N=50)。前回からの機能追加: transitive `
 
 計測コマンド（再現用）: `tests/bench.ps1`。
 
+### 中規模マルチモジュール増分実験 (2026-12-27, v0.47.0, Debug)
+
+`tests/bench_scale_gen.ps1` で生成した 20 ライブラリモジュール (`export fn`) +
+app (`extern fn` 20 本 + main 合計) の計 21 入力を、`shrike build <21 files>
+--clang zig --cache build/scale/cache` で別々コンパイル＋ zig cc リンク
+（`tests/multimod_*` と同じ複数 TU モデル）。app は全 `scl_i_work(1)` を加算、
+期待値 210。同一マシン・Debug・キャッシュは共有 cache dir。
+
+| フェーズ | 壁時計 | cache ファイル数 / 容量 | fn-*.ir | cc-*.ll | build-*.ll | 備考 |
+|---|---:|---:|---:|---:|---:|---|
+| Cold（cache 新規） | 771 ms | 83 / 29,533 B | 41 | 21 | 21 | fn 0 hit / 41 miss（lib 20 + app 21 = main 1 + extern declare 20）、exe=210 |
+| Warm（無変更再ビルド） | 120 ms | 83 / 29,533 B（新規 0） | 41 | 21 | 21 | 全モジュール compile-cache hit。壁時計は外部 zig cc 再リンクが支配的 |
+| 増分（scl_7 の定数だけ +1000） | 162 ms | 85 / 30,086 B（**新規 +2**） | 42 | 22 | 21 | fn `0 hit, 1 miss`、compile-cache miss 1 個のみ。exe=1210 で変更が伝播 |
+
+中間ファイルの性質と解釈:
+
+- Shrike の中間生成物は小さなコンテンツアドレス・キャッシュ（fn-*.ir /
+  cc-*.ll / build-*.ll）で、21 モジュール cold 合計でも約 29 KB・83 個。
+  ネイティブ経路（zig cc）ではプロジェクト内に永続 `.obj` を 1 モジュール毎に
+  残さない（zig ドライバが一時管理）。`--msvc`/lld-link 経路では入力モジュール
+  単位の `obj-<hash>.obj` を共有 cache に置き、未変更は clang `-c` を省略する。
+- 無変更再ビルドでは新規ファイル 0。1 モジュール変更でも再生成されるのは
+  その関数/モジュールのハッシュ付きエントリ各 1 個（+2、約 0.5 KB）で、
+  他 20 モジュールの fn/cc は hit。build-*.ll は出力パス固定で上書き（21 個の
+  まま増殖しない）。
+- 注意: キャッシュは append-only のコンテンツアドレス方式で、旧ハッシュの
+  fn-ir/cc-ll は GC されず残存する。長期運用では `shrike cache gc` 相当の
+  刈り込みが将来課題（未実装）。再ビルド毎に増えるのはモジュール数ではなく
+  「変更された版の数」。
+- C++ との厳密な比較は未計測（C++ 側は実コンパイルしていない）。定性的には
+  同規模の 20 TU C++ プロジェクトが毎回 20 個の `.obj` と PCH/PDB/ILK 等を
+  生成し、各 TU がヘッダを再パースするのに対し、Shrike は未変更 TU の
+  codegen/obj を再実行しない。MSVC/Clang-cl 実ヘッダ込みの対応する C++
+  ベースライン計測は Phase 4 実ヘッダ接続後の課題。
+- 再現: `tests/bench_scale_gen.ps1` で `build/scale/src` に 20+1 ファイルを
+  生成後、`shrike build build/scale/src/scl_*.sk scl_app.sk -o scale.exe
+  --clang <zig> --cache build/scale/cache`。scl_7.sk の定数を変えて再実行で
+  増分を観測。
+
 ## コンパイル内訳 (`--time` 出力例)
 
 `tests/sample.sk` 初回 (キャッシュなし、Debug ビルド):
