@@ -569,6 +569,8 @@ fn compileOne(
   var key_parts = std.ArrayList([]const u8).init(alloc);
   try key_parts.append(COMPILER_VERSION);
   try key_parts.append("compile");
+  // Distinguish debug (DI metadata) from release IR so cached chunks never mix.
+  try key_parts.append(if (debug) "dbg=1" else "dbg=0");
   try key_parts.append(src);
   for (import_hashes.items) |h| try key_parts.append(h);
   const structs_text = try fnkey.serializeStructs(alloc, p.structs.items);
@@ -620,6 +622,7 @@ fn compileOne(
     var fk_parts = std.ArrayList([]const u8).init(alloc);
     try fk_parts.append(COMPILER_VERSION);
     try fk_parts.append("fnhash");
+    try fk_parts.append(if (debug) "dbg=1" else "dbg=0");
     try fk_parts.append(ser);
     try fk_parts.append(types_text);
     for (callee_names.items) |cn| {
