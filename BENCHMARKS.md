@@ -149,6 +149,36 @@ app (`extern fn` 20 本 + main 合計) の計 21 入力を、`shrike build <21 f
   --clang <zig> --cache build/scale/cache`。scl_7.sk の定数を変えて再実行で
   増分を観測。
 
+#### スケーリング M=100 (2026-12-27, v0.47.0, Debug)
+
+同じジェネレータを `-M 100 -OutDir build/scale100/src` で使用（100 lib +
+app = 101 入力、app は 100 extern + main、期待値 5050）。
+
+| フェーズ | 壁時計 | files / bytes | fn-ir | cc-ll | build-ll |
+|---|---:|---:|---:|---:|---:|
+| Cold（cache 新規） | 3337 ms | 403 / 144,339 B（~141 KB） | 201 | 101 | 101 |
+| Warm（無変更再ビルド） | 149 ms | 403 / 144,339 B（新規 0） | 201 | 101 | 101 |
+| 増分（scl_7 定数 +1000） | 182 ms | 403 → 405（**新規 +2**） | 201 → 202 | 101 → 102 | 101 |
+
+exe 出力: cold/warm 5050、増分後 6050。fn-cache: cold は lib 100 が `1 miss`、
+app が `101 miss`（extern declare 100 + main）。増分は `0 hit, 1 miss` と
+compile-cache miss 1 個のみ。
+
+傾向:
+
+- Cold のファイル数・容量・時間はモジュール数にほぼ線形（M=20: 83 個 /
+  29 KB / 771 ms、M=100: 403 個 / 141 KB / 3337 ms）。101 個の小さな
+  モジュールでも Debug ビルドは 4 秒弱。
+- 無変更 warm は M=20 (120 ms) → M=100 (149 ms) とほぼ横ばい。全モジュール
+  compile-cache hit で codegen は再実行されず、壁時計は外部 zig cc による
+  全 .ll 再リンクが支配的。warm では中間ファイル新規 0。
+- 1 モジュール変更時の再処理量は総モジュール数に依存しない: 常に fn miss 1 +
+  cc miss 1 + コンテンツアドレス新規 2 個（~0.5 KB）。壁時計も 162 ms
+  (M=20) / 182 ms (M=100) とほぼ一定。外部のフル再リンクだけは入力規模に
+  多少依存するが、関数が小さい本実験では大きくは増えなかった。
+- 注意点は M=20 実験と同じ（append-only cache の GC 未実装、C++ 実ヘッダ
+  ベースライン未測定、zig cc/lld のネイティブ生成・リンクは外部コスト）。
+
 ## コンパイル内訳 (`--time` 出力例)
 
 `tests/sample.sk` 初回 (キャッシュなし、Debug ビルド):
