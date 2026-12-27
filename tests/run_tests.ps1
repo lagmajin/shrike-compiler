@@ -247,6 +247,25 @@ if ($LASTEXITCODE -eq 0) {
   Fail "com lite AddRef/QI/Release link/run" "compile failed"
 }
 
+# Phase 4 real system-API isolated shim: COM init (CoInitializeEx) behind a
+# flat C ABI in sys_com.c (<objbase.h> stays in the boundary .c), linked to the
+# real Windows ole32 system library. Heavy SDK is not parsed by Shrike.
+$sll = Join-Path $build "sys_com.ll"
+$sexe = Join-Path $build "sys_com.exe"
+$sysComC = Join-Path $root "tests\cpp_dep\sys_com.c"
+& $shrike "tests\sys_com.sk" -o $sll --cache $clangCache --clang $zig 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  & $zig cc $sll $sysComC -lole32 -o $sexe 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $actual = (@(& $sexe) -join "`n").Trim()
+    if ($actual -eq "0") { Pass "sys com ole32 shim link/run" } else { Fail "sys com ole32 shim link/run" "actual=[$actual]" }
+  } else {
+    Fail "sys com ole32 shim link/run" "link failed"
+  }
+} else {
+  Fail "sys com ole32 shim link/run" "compile failed"
+}
+
 # Unsigned C types via Clang importer (uint32_t / size_t style typedefs)
 $btxt = (& $shrike import "tests\cpp_dep\bits.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
 if ($btxt -match [regex]::Escape("extern fn fm_flags_or(a: uint, b: uint) -> uint;") -and

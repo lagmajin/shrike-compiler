@@ -1,0 +1,13 @@
+// Phase 4 real-system-API isolated shim: COM init/shutdown via ole32.
+// Heavy <objbase.h> stays behind sys_com.c; Shrike imports only the flat,
+// SDK-free C ABI. Links the real Windows ole32 system library.
+import "cpp_dep/sys_com.h";
+
+fn main() -> int {
+  // CoInitializeEx through the isolated shim. Fresh process: S_OK -> 0.
+  let hr = sys_com_init();
+  print(hr);                 // 0
+
+  sys_com_shutdown();
+  return 0;
+}
