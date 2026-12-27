@@ -281,7 +281,19 @@ if ($LASTEXITCODE -eq 0) {
     Fail "enum shim count-fill link/run" "link failed"
   }
 } else {
-  Fail "enum shim count-fill link/run" "compile failed"
+  Fail "sys com ole32 shim link/run" "compile failed"
+}
+
+# `shrike build --c` companion-source path (runBuild zig/gnu link): covers the
+# build-subcommand argv wiring that the manual two-step zig cc above bypasses.
+$bcExe = Join-Path $build "syscom_build.exe"
+$bcCache = Join-Path $build "csrc_cache"
+& $shrike build "tests\sys_com.sk" --c $sysComC -l ole32 --clang $zig --cache $bcCache -o $bcExe 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0 -and (Test-Path $bcExe)) {
+  $actual = (@(& $bcExe) -join "`n").Trim()
+  if ($actual -eq "0") { Pass "build --c companion source link/run" } else { Fail "build --c companion source link/run" "actual=[$actual]" }
+} else {
+  Fail "build --c companion source link/run" "shrike build failed"
 }
 
 # Unsigned C types via Clang importer (uint32_t / size_t style typedefs)
