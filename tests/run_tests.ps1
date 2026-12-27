@@ -266,6 +266,24 @@ if ($LASTEXITCODE -eq 0) {
   Fail "sys com ole32 shim link/run" "compile failed"
 }
 
+# Phase 4 GPU/COM-style enumeration ABI shim: count-then-fill caller array
+# (EnumAdapters / vkEnumerate* shape), thin cached header, no real SDK parse.
+$enll = Join-Path $build "enum_shim.ll"
+$enexe = Join-Path $build "enum_shim.exe"
+$enumShimC = Join-Path $root "tests\cpp_dep\enum_shim.c"
+& $shrike "tests\enum_shim.sk" -o $enll --cache $clangCache --clang $zig 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  & $zig cc $enll $enumShimC -o $enexe 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $actual = (@(& $enexe) -join "`n").Trim()
+    if ($actual -eq "3`n3`n100`n102") { Pass "enum shim count-fill link/run" } else { Fail "enum shim count-fill link/run" "actual=[$actual]" }
+  } else {
+    Fail "enum shim count-fill link/run" "link failed"
+  }
+} else {
+  Fail "enum shim count-fill link/run" "compile failed"
+}
+
 # Unsigned C types via Clang importer (uint32_t / size_t style typedefs)
 $btxt = (& $shrike import "tests\cpp_dep\bits.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
 if ($btxt -match [regex]::Escape("extern fn fm_flags_or(a: uint, b: uint) -> uint;") -and

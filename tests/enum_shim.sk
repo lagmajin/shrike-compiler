@@ -1,0 +1,21 @@
+// Phase 4 isolated C ABI shim: GPU/COM-style count-then-fill enumeration.
+// Heavy enumeration SDK stays behind enum_shim.c; Shrike sees the thin header.
+import "cpp_dep/enum_shim.h";
+
+fn main() -> int {
+  // First call: how many adapters/devices are available.
+  let n = enum_adapter_count();
+  print(n);                          // 3
+
+  // Caller-owned array passed to the second "fill" call (like vkEnumerate* /
+  // EnumAdapters writing into a caller-provided buffer).
+  let arr: [8]int = [0, 0, 0, 0, 0, 0, 0, 0];
+  let written = enum_adapter_fill(&arr[0], 8);
+  print(written);                    // 3
+
+  // Values written by the C side: deterministic ids 100,101,102.
+  print(arr[0]);                    // 100
+  print(arr[2]);                    // 102
+
+  return 0;
+}

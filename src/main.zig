@@ -16,7 +16,7 @@ fn printUsage() void {
   std.debug.print("usage:\n", .{});
   std.debug.print("  shrike <input.sk> [-o output.ll] [--cache dir] [--time] [--clang <clang-or-zig>] [-I dir]... [--cpp] [--debug] [--stats]\n", .{});
   std.debug.print("  shrike build <input.sk>... [-o out.exe] [--cache dir] [--clang <zig-or-clang>] [--cc <driver>]\n", .{});
-  std.debug.print("               [-I dir]... [-L dir]... [-l lib]... [--shared] [--cpp] [--msvc]\n", .{});
+  std.debug.print("               [-I dir]... [-L dir]... [-l lib]... [--c file]... [--shared] [--cpp] [--msvc]\n", .{});
   std.debug.print("  shrike import <header.h> [-o bindings.sk] [--cache dir] [--clang <clang-or-zig>] [-I dir]... [--cpp] [--bridge <dir>]\n", .{});
   std.debug.print("  shrike serve   (persistent mode; reads 'compile <in> <out> [cache]' / 'quit')\n", .{});
 }
