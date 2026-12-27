@@ -211,6 +211,24 @@ if ($LASTEXITCODE -eq 0) {
   Fail "foreign multilevel pointer link/run" "compile failed"
 }
 
+# Phase 4 isolated C ABI shim: COM/GPU-lite Create/Use/Release lifecycle
+# behind an opaque handle (thin cached header, heavy SDK stays in the .c).
+$gsll = Join-Path $build "gpu_shim.ll"
+$gsexe = Join-Path $build "gpu_shim.exe"
+$gpuShimC = Join-Path $root "tests\cpp_dep\gpu_shim.c"
+& $shrike "tests\gpu_shim.sk" -o $gsll --cache $clangCache --clang $zig 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  & $zig cc $gsll $gpuShimC -o $gsexe 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $actual = (@(& $gsexe) -join "`n").Trim()
+    if ($actual -eq "0`n108`n109`n0") { Pass "gpu shim com-lite link/run" } else { Fail "gpu shim com-lite link/run" "actual=[$actual]" }
+  } else {
+    Fail "gpu shim com-lite link/run" "link failed"
+  }
+} else {
+  Fail "gpu shim com-lite link/run" "compile failed"
+}
+
 # Unsigned C types via Clang importer (uint32_t / size_t style typedefs)
 $btxt = (& $shrike import "tests\cpp_dep\bits.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
 if ($btxt -match [regex]::Escape("extern fn fm_flags_or(a: uint, b: uint) -> uint;") -and

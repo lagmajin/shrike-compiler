@@ -1,0 +1,23 @@
+// Phase 4 isolated C ABI shim template: COM/GPU-lite device lifecycle.
+// Heavy SDK stays behind gpu_shim.c; Shrike sees only the thin cached header.
+import "cpp_dep/gpu_shim.h";
+
+fn main() -> int {
+  let dev: *GpuDevice_T = null;
+
+  // Factory: HRESULT-style int return, opaque handle via output parameter.
+  let hr = gpu_create_device(1, &dev);
+  print(hr);                 // 0 (S_OK)
+
+  // Method-like calls through the opaque self pointer (no vtable/SDK types).
+  let a = gpu_device_compute(dev, 7);
+  let b = gpu_device_compute(dev, 7);
+  print(a);                  // kind*100 + 7 + call#1 = 108
+  print(b);                  // 109
+
+  // COM-style Release: frees at refcount zero, returns remaining refs (0).
+  let refs = gpu_device_release(dev);
+  print(refs);               // 0
+
+  return 0;
+}
