@@ -9,7 +9,7 @@ const clangimport = @import("clangimport.zig");
 const bridgegen = @import("bridgegen.zig");
 const fnkey = @import("fnkey.zig");
 
-const COMPILER_VERSION = "shrike-0.47.0";
+const COMPILER_VERSION = "shrike-0.48.0";
 const DEFAULT_CACHE_DIR = ".shrike-cache";
 
 fn printUsage() void {
@@ -69,6 +69,7 @@ fn runBuild(
   shared: bool,
   cpp: bool,
   msvc: bool,
+  debug: bool,
 ) !bool {
   if (inputs.len == 0) return false;
   var seen = std.StringHashMap(void).init(alloc);
@@ -82,7 +83,7 @@ fn runBuild(
   for (compile_inputs) |inp| {
     const ir_path = try std.fmt.allocPrint(alloc, "{s}/build-{s}.ll", .{ cache_dir, baseName(inp) });
     try ir_paths.append(ir_path);
-    if (!try compileOne(alloc, inp, ir_path, cache_dir, false, clang_path, include_dirs, allow_no_main, cpp or isCppHeader(inp), false, false)) return false;
+    if (!try compileOne(alloc, inp, ir_path, cache_dir, false, clang_path, include_dirs, allow_no_main, cpp or isCppHeader(inp), debug, false)) return false;
   }
 
   var out_path: []const u8 = undefined;
@@ -822,7 +823,7 @@ pub fn main() !void {
       printUsage();
       return;
     }
-    const ok = try runBuild(alloc, inputs.items, output_path, cache_dir, clang_path, cc_path, include_dirs.items, lib_dirs.items, libs.items, shared, cpp, msvc);
+    const ok = try runBuild(alloc, inputs.items, output_path, cache_dir, clang_path, cc_path, include_dirs.items, lib_dirs.items, libs.items, shared, cpp, msvc, debug);
     if (!ok) std.process.exit(1);
     return;
   }
