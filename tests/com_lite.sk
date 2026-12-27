@@ -1,0 +1,38 @@
+// Phase 4 isolated C ABI shim: COM-lite AddRef / QueryInterface / Release.
+// Heavy SDK stays behind com_lite.c; Shrike sees only the thin cached header.
+// This models the COM object/refcount lifecycle (HRESULT + out interface +
+// explicit self + Release) that real d3d12/dxgi/COM wrappers expose, without
+// parsing objbase.h / d3d12.h / vulkan.h in the Shrike importer.
+import "cpp_dep/com_lite.h";
+
+fn main() -> int {
+  let dev: *ComLiteObject_T = null;
+
+  // CoCreateInstance-like factory: S_OK (0), one reference, handle via out ptr.
+  let hr = com_create(1, &dev);
+  print(hr);                          // 0
+
+  // IUnknown::AddRef: explicit holder keeps another reference.
+  let refs0 = com_addref(dev);
+  print(refs0);                       // 2
+
+  // QueryInterface for a supported interface id (1 = IDevice-like).
+  // QI AddRefs the returned interface; q and dev are the same object pointer.
+  let q: *ComLiteObject_T = null;
+  let hr2 = com_query_interface(dev, 1, &q);
+  print(hr2);                         // 0 (S_OK)
+
+  // Flat stand-in for an interface method through the opaque self pointer.
+  let m = com_device_method(dev, 10);
+  print(m);                          // kind*100 + 10 + call#1 = 111
+
+  // Release the three references: QI ref (q), AddRef holder, Create ref (dev).
+  let r1 = com_release(q);            // 3 -> 2
+  print(r1);                          // 2
+  let r2 = com_release(dev);          // 2 -> 1
+  print(r2);                          // 1
+  let r3 = com_release(dev);          // 1 -> 0, object freed
+  print(r3);                          // 0
+
+  return 0;
+}

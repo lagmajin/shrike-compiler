@@ -229,6 +229,24 @@ if ($LASTEXITCODE -eq 0) {
   Fail "gpu shim com-lite link/run" "compile failed"
 }
 
+# Phase 4 COM-lite isolated C ABI shim: AddRef / QueryInterface / Release
+# lifecycle (HRESULT + out interface + opaque self), thin cached header.
+$cll = Join-Path $build "com_lite.ll"
+$cexe = Join-Path $build "com_lite.exe"
+$comLiteC = Join-Path $root "tests\cpp_dep\com_lite.c"
+& $shrike "tests\com_lite.sk" -o $cll --cache $clangCache --clang $zig 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  & $zig cc $cll $comLiteC -o $cexe 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $actual = (@(& $cexe) -join "`n").Trim()
+    if ($actual -eq "0`n2`n0`n111`n2`n1`n0") { Pass "com lite AddRef/QI/Release link/run" } else { Fail "com lite AddRef/QI/Release link/run" "actual=[$actual]" }
+  } else {
+    Fail "com lite AddRef/QI/Release link/run" "link failed"
+  }
+} else {
+  Fail "com lite AddRef/QI/Release link/run" "compile failed"
+}
+
 # Unsigned C types via Clang importer (uint32_t / size_t style typedefs)
 $btxt = (& $shrike import "tests\cpp_dep\bits.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
 if ($btxt -match [regex]::Escape("extern fn fm_flags_or(a: uint, b: uint) -> uint;") -and
