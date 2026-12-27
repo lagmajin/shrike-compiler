@@ -70,6 +70,7 @@ fn runBuild(
   cpp: bool,
   msvc: bool,
   debug: bool,
+  c_sources: []const []const u8,
 ) !bool {
   if (inputs.len == 0) return false;
   var seen = std.StringHashMap(void).init(alloc);
@@ -97,7 +98,7 @@ fn runBuild(
   }
 
   if (msvc) {
-    return linkMsvc(alloc, ir_paths.items, out_path, cache_dir, shared, lib_dirs, libs);
+    return linkMsvc(alloc, ir_paths.items, out_path, cache_dir, shared, lib_dirs, libs, c_sources);
   }
 
   var driver: []const u8 = "zig";
@@ -110,6 +111,7 @@ fn runBuild(
   try argv.append(driver);
   if (containsIgnoreCase(baseName(driver), "zig")) try argv.append("cc");
   for (ir_paths.items) |irp| try argv.append(irp);
+  for (c_sources) |cs| try argv.append(cs);
   if (shared) try argv.append("-shared");
   for (lib_dirs) |d| {
     try argv.append("-L");
@@ -213,7 +215,7 @@ fn findClang(alloc: std.mem.Allocator) []const u8 {
   return "clang";
 }
 
-fn linkMsvc(alloc: std.mem.Allocator, ir_paths: []const []const u8, out_path: []const u8, cache_dir: []const u8, shared: bool, lib_dirs: []const []const u8, libs: []const []const u8) !bool {
+fn linkMsvc(alloc: std.mem.Allocator, ir_paths: []const []const u8, out_path: []const u8, cache_dir: []const u8, shared: bool, lib_dirs: []const []const u8, libs: []const []const u8, c_sources: []const []const u8) !bool {
   const vcvars = findVcvars(alloc) orelse {
     std.debug.print("error: vcvars64.bat not found (set VCVARS64 env)\n", .{});
     return false;
@@ -263,6 +265,16 @@ fn linkMsvc(alloc: std.mem.Allocator, ir_paths: []const []const u8, out_path: []
     }
   }
   std.debug.print("obj-cache: {d} hit, {d} miss\n", .{ obj_hits, obj_misses });
+
+  // Companion C/C++ shim sources (isolated SDK wrappers such as sys_com.c):
+  // compile each under vcvars so SDK/CRT headers and LIB paths resolve, then
+  // link their objs alongside the Shrike IR objs. Small shims; always compiled.
+  for (c_sources, 0..) |csrc, ci| {
+    const cobj = try std.fmt.allocPrint(alloc, "{s}/c_{d}.obj", .{ cache_dir, ci });
+    try w.print("\"{s}\" --target=x86_64-pc-windows-msvc -c \"{s}\" -o \"{s}\"\r\n", .{ clang, csrc, cobj });
+    try w.print("if errorlevel 1 exit /b 1\r\n", .{});
+    try objs.append(cobj);
+  }
 
   if (shared) {
     try w.print("lld-link /DLL /OUT:\"{s}\"", .{out_path});
@@ -780,6 +792,7 @@ pub fn main() !void {
     var include_dirs = std.ArrayList([]const u8).init(alloc);
     var lib_dirs = std.ArrayList([]const u8).init(alloc);
     var libs = std.ArrayList([]const u8).init(alloc);
+    var c_sources = std.ArrayList([]const u8).init(alloc);
     var shared = false;
     var cpp = false;
     var debug = false;
@@ -815,6 +828,9 @@ pub fn main() !void {
       } else if ((std.mem.eql(u8, args[i], "-l") or std.mem.eql(u8, args[i], "--lib")) and i + 1 < args.len) {
         try libs.append(args[i + 1]);
         i += 1;
+      } else if ((std.mem.eql(u8, args[i], "--c") or std.mem.eql(u8, args[i], "--csource")) and i + 1 < args.len) {
+        try c_sources.append(args[i + 1]);
+        i += 1;
       } else if (args[i].len > 0 and args[i][0] != '-') {
         try inputs.append(args[i]);
       } else {
@@ -826,7 +842,7 @@ pub fn main() !void {
       printUsage();
       return;
     }
-    const ok = try runBuild(alloc, inputs.items, output_path, cache_dir, clang_path, cc_path, include_dirs.items, lib_dirs.items, libs.items, shared, cpp, msvc, debug);
+    const ok = try runBuild(alloc, inputs.items, output_path, cache_dir, clang_path, cc_path, include_dirs.items, lib_dirs.items, libs.items, shared, cpp, msvc, debug, c_sources.items);
     if (!ok) std.process.exit(1);
     return;
   }
