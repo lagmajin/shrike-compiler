@@ -350,6 +350,24 @@ if ($LASTEXITCODE -eq 0) {
   Fail "sync monitor multi-thread link/run" "compile failed"
 }
 
+# Phase 5 async/completion shim: worker thread signals a completion event; the
+# caller awaits it and reads the result (future-lite), isolated behind flat C ABI.
+$asll = Join-Path $build "async_shim.ll"
+$aseexe = Join-Path $build "async_shim.exe"
+$asyncShimC = Join-Path $root "tests\cpp_dep\async_shim.c"
+& $shrike "tests\async_shim.sk" -o $asll --cache $clangCache --clang $zig 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  & $zig cc $asll $asyncShimC -o $aseexe 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $actual = (@(& $aseexe) -join "`n").Trim()
+    if ($actual -eq "0`n42") { Pass "async completion event link/run" } else { Fail "async completion event link/run" "actual=[$actual]" }
+  } else {
+    Fail "async completion event link/run" "link failed"
+  }
+} else {
+  Fail "async completion event link/run" "compile failed"
+}
+
 # Unsigned C types via Clang importer (uint32_t / size_t style typedefs)
 $btxt = (& $shrike import "tests\cpp_dep\bits.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
 if ($btxt -match [regex]::Escape("extern fn fm_flags_or(a: uint, b: uint) -> uint;") -and

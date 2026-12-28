@@ -1,0 +1,23 @@
+// Phase 5 async/completion shim: future-lite worker with completion event.
+// Platform thread/event runtime stays behind async_shim.c; Shrike sees the
+// thin opaque C ABI. The worker matches the proven int(int, void*) callback.
+import "cpp_dep/async_shim.h";
+
+fn work(x: int, ud: *void) -> int {
+  return x * 3;
+}
+
+fn main() -> int {
+  let j: *ShJob_T = null;
+
+  // Start work(14) on a worker thread; completion is signaled internally.
+  let hr = sh_async_run(&work, 14, null, &j);
+  print(hr);                 // 0 (S_OK)
+
+  // Await the completion event and read the worker result (future.get-like).
+  let r = sh_await(j);
+  print(r);                  // 42
+
+  sh_job_release(j);
+  return 0;
+}
