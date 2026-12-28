@@ -1,0 +1,26 @@
+// Phase 5 cooperative fiber/coroutine boundary. Platform fiber runtime stays
+// behind fiber_shim.c; Shrike sees the thin opaque C ABI. The worker matches the
+// proven int(int, void*) callback and runs cooperatively when switched to.
+import "cpp_dep/fiber_shim.h";
+
+fn fwork(x: int, ud: *void) -> int {
+  return x + 100;
+}
+
+fn main() -> int {
+  let ir = sh_fiber_init();
+  print(ir);                 // 0
+
+  let f: *ShFiber_T = null;
+  let cr = sh_fiber_create(&fwork, 7, null, &f);
+  print(cr);                // 0
+
+  // Cooperatively run the secondary fiber; it yields back when done.
+  sh_fiber_switch(f);
+
+  let r = sh_fiber_result(f);
+  print(r);                 // 107
+
+  sh_fiber_delete(f);
+  return 0;
+}

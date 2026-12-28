@@ -368,6 +368,23 @@ if ($LASTEXITCODE -eq 0) {
   Fail "async completion event link/run" "compile failed"
 }
 
+# Phase 5 cooperative fiber/coroutine boundary (Win32 fibers isolated in .c).
+$fbll = Join-Path $build "fiber_shim.ll"
+$fbexe = Join-Path $build "fiber_shim.exe"
+$fiberShimC = Join-Path $root "tests\cpp_dep\fiber_shim.c"
+& $shrike "tests\fiber_shim.sk" -o $fbll --cache $clangCache --clang $zig 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  & $zig cc $fbll $fiberShimC -o $fbexe 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $actual = (@(& $fbexe) -join "`n").Trim()
+    if ($actual -eq "0`n0`n107") { Pass "fiber coroutine shim link/run" } else { Fail "fiber coroutine shim link/run" "actual=[$actual]" }
+  } else {
+    Fail "fiber coroutine shim link/run" "link failed"
+  }
+} else {
+  Fail "fiber coroutine shim link/run" "compile failed"
+}
+
 # Unsigned C types via Clang importer (uint32_t / size_t style typedefs)
 $btxt = (& $shrike import "tests\cpp_dep\bits.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
 if ($btxt -match [regex]::Escape("extern fn fm_flags_or(a: uint, b: uint) -> uint;") -and
