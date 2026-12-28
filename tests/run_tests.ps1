@@ -332,6 +332,24 @@ if ($LASTEXITCODE -eq 0) {
   Fail "thread multi atomic counter link/run" "compile failed"
 }
 
+# Phase 5 lock-protected shared-state monitor (CRITICAL_SECTION in sync_shim.c)
+# exercised across the same fan-out worker threads.
+$smtll = Join-Path $build "sync_mt.ll"
+$smtexe = Join-Path $build "sync_mt.exe"
+$syncShimC = Join-Path $root "tests\cpp_dep\sync_shim.c"
+& $shrike "tests\sync_mt.sk" -o $smtll --cache $clangCache --clang $zig 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  & $zig cc $smtll $threadShimC $syncShimC -o $smtexe 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $actual = (@(& $smtexe) -join "`n").Trim()
+    if ($actual -eq "0`n40") { Pass "sync monitor multi-thread link/run" } else { Fail "sync monitor multi-thread link/run" "actual=[$actual]" }
+  } else {
+    Fail "sync monitor multi-thread link/run" "link failed"
+  }
+} else {
+  Fail "sync monitor multi-thread link/run" "compile failed"
+}
+
 # Unsigned C types via Clang importer (uint32_t / size_t style typedefs)
 $btxt = (& $shrike import "tests\cpp_dep\bits.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
 if ($btxt -match [regex]::Escape("extern fn fm_flags_or(a: uint, b: uint) -> uint;") -and

@@ -1,0 +1,31 @@
+// Phase 5 thread-safe shared-state: N OS threads update one lock-protected
+// monitor via the isolated sync shim. Threads/fan-out come from thread_shim;
+// the shared data is guarded by the C-side CRITICAL_SECTION (monitor pattern),
+// not by a raw mutable pointer raced across threads. Heavy platform headers
+// stay in the boundary .c files; Shrike imports only the flat C ABI.
+import "cpp_dep/sync_shim.h";
+import "cpp_dep/thread_shim.h";
+
+fn worker(x: int, ud: *void) -> int {
+  // ud is the opaque monitor handle passed through the fan-out.
+  let s = (*ShSync_T)ud;
+  // Locked read-modify-write on the shared value; result ignored here.
+  sh_sync_add(s, 10);
+  return x;
+}
+
+fn main() -> int {
+  let s: *ShSync_T = null;
+  let hr = sh_sync_new(0, &s);
+  print(hr);                 // 0 (S_OK)
+
+  // 4 threads, same monitor as the shared user-data; each adds 10 under lock.
+  sh_thread_fanout(&worker, 4, 7, s);
+
+  // All threads joined inside fanout; locked value is 4 x 10 = 40.
+  let v = sh_sync_get(s);
+  print(v);                  // 40
+
+  sh_sync_destroy(s);
+  return 0;
+}
