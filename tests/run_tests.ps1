@@ -281,7 +281,7 @@ if ($LASTEXITCODE -eq 0) {
     Fail "enum shim count-fill link/run" "link failed"
   }
 } else {
-  Fail "sys com ole32 shim link/run" "compile failed"
+  Fail "enum shim count-fill link/run" "compile failed"
 }
 
 # `shrike build --c` companion-source path (runBuild zig/gnu link): covers the
@@ -294,6 +294,25 @@ if ($LASTEXITCODE -eq 0 -and (Test-Path $bcExe)) {
   if ($actual -eq "0") { Pass "build --c companion source link/run" } else { Fail "build --c companion source link/run" "actual=[$actual]" }
 } else {
   Fail "build --c companion source link/run" "shrike build failed"
+}
+
+# Phase 5 isolated concurrency shim: real OS thread (Win32 CreateThread hidden
+# behind a flat C ABI), Shrike callback on the worker, atomic shared counter,
+# join/close. Heavy windows.h stays only in the boundary .c.
+$thll = Join-Path $build "thread_shim.ll"
+$thexe = Join-Path $build "thread_shim.exe"
+$threadShimC = Join-Path $root "tests\cpp_dep\thread_shim.c"
+& $shrike "tests\thread_shim.sk" -o $thll --cache $clangCache --clang $zig 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  & $zig cc $thll $threadShimC -o $thexe 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $actual = (@(& $thexe) -join "`n").Trim()
+    if ($actual -eq "0`n17`n10") { Pass "thread shim spawn/atomic/join link/run" } else { Fail "thread shim spawn/atomic/join link/run" "actual=[$actual]" }
+  } else {
+    Fail "thread shim spawn/atomic/join link/run" "link failed"
+  }
+} else {
+  Fail "thread shim spawn/atomic/join link/run" "compile failed"
 }
 
 # Unsigned C types via Clang importer (uint32_t / size_t style typedefs)

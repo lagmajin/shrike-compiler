@@ -1,0 +1,31 @@
+// Phase 5 isolated concurrency shim: real OS thread + atomic shared state.
+// Platform thread/runtime headers stay behind thread_shim.c; Shrike sees the
+// thin opaque C ABI. The worker uses the proven C-callback signature
+// (int, *void) -> int and is passed to the Win32-backed spawn by address.
+import "cpp_dep/thread_shim.h";
+
+fn worker(x: int, ud: *void) -> int {
+  // ud carries the shared counter as void*; cast back to int pointer.
+  let p = (*int)ud;
+  // Race-free shared mutation via the C-side platform atomic.
+  let n = sh_atomic_add(p, 10);
+  return n + x;
+}
+
+fn main() -> int {
+  let counter: int = 0;
+  let th: *ShThread_T = null;
+
+  // Spawn an OS thread running worker(7, &counter).
+  let hr = sh_thread_spawn(&worker, 7, &counter, &th);
+  print(hr);                 // 0 (S_OK)
+
+  // Wait + close handle; get the worker result.
+  let res = sh_thread_join(th);
+  print(res);                // atomic new=10, +arg 7 = 17
+
+  // Join happens-before the read; the atomic add is visible.
+  print(counter);            // 10
+
+  return 0;
+}
