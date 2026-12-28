@@ -315,6 +315,23 @@ if ($LASTEXITCODE -eq 0) {
   Fail "thread shim spawn/atomic/join link/run" "compile failed"
 }
 
+# Phase 5 multi-thread shared-state: 4 OS threads atomic-add one counter via the
+# C fan-out helper (handle array + create/join-all stay in thread_shim.c).
+$tmtll = Join-Path $build "thread_mt.ll"
+$tmtexe = Join-Path $build "thread_mt.exe"
+& $shrike "tests\thread_mt.sk" -o $tmtll --cache $clangCache --clang $zig 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) {
+  & $zig cc $tmtll $threadShimC -o $tmtexe 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) {
+    $actual = (@(& $tmtexe) -join "`n").Trim()
+    if ($actual -eq "40") { Pass "thread multi atomic counter link/run" } else { Fail "thread multi atomic counter link/run" "actual=[$actual]" }
+  } else {
+    Fail "thread multi atomic counter link/run" "link failed"
+  }
+} else {
+  Fail "thread multi atomic counter link/run" "compile failed"
+}
+
 # Unsigned C types via Clang importer (uint32_t / size_t style typedefs)
 $btxt = (& $shrike import "tests\cpp_dep\bits.h" --clang $zig --cache $clangCache 2>&1 | Out-String)
 if ($btxt -match [regex]::Escape("extern fn fm_flags_or(a: uint, b: uint) -> uint;") -and

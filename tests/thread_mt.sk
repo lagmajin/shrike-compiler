@@ -1,0 +1,24 @@
+// Phase 5 multi-thread shared-state: N OS threads run the same worker and
+// atomically increment one shared counter passed as the thread `ud`. Thread
+// creation, the handle array and the all-join/wait are encapsulated behind the
+// C ABI fan-out helper (the opaque HANDLE[]/Win32 details stay in the boundary
+// .c); Shrike only passes the callback, count, arg and shared counter.
+// Reuses the isolated thread_shim (CreateThread + Interlocked + join).
+import "cpp_dep/thread_shim.h";
+
+fn worker(x: int, ud: *void) -> int {
+  let p = (*int)ud;
+  let n = sh_atomic_add(p, 10);
+  return n + x;
+}
+
+fn main() -> int {
+  let counter: int = 0;
+
+  // Spawn 4 OS threads sharing &counter, run worker on each, wait for all.
+  sh_thread_fanout(&worker, 4, 7, &counter);
+
+  // All threads joined inside fanout; atomic adds are visible: 4 x 10 = 40.
+  print(counter);   // 40
+  return 0;
+}

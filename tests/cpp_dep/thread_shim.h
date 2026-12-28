@@ -26,4 +26,9 @@ int sh_thread_join(ShThread self);
 // the boundary .c (Interlocked / __atomic), no OS types leak into this header.
 int sh_atomic_add(int *p, int v);
 
+// Fan-out convenience: create `count` OS threads each running fn(arg, ud),
+// wait for and join all of them, then close handles. The handle array and
+// platform wait logic stay in the boundary .c. Returns 0 on success.
+int sh_thread_fanout(sh_thread_fn fn, int count, int arg, void *ud);
+
 #endif

@@ -69,3 +69,20 @@ int sh_atomic_add(int *p, int v) {
   old = InterlockedExchangeAdd((volatile LONG *)p, (LONG)v);
   return (int)(old + (LONG)v);
 }
+
+int sh_thread_fanout(sh_thread_fn fn, int count, int arg, void *ud) {
+  struct ShThread_T *hs[64];
+  int i;
+  int r;
+  if (count <= 0) return -1;
+  if (count > 64) count = 64;
+  for (i = 0; i < count; i++) {
+    hs[i] = 0;
+    r = sh_thread_spawn(fn, arg, ud, &hs[i]);
+    if (r != 0) return r;
+  }
+  for (i = 0; i < count; i++) {
+    sh_thread_join(hs[i]);
+  }
+  return 0;
+}
